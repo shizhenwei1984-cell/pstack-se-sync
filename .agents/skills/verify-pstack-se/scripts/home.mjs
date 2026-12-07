@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Scratch home folders for driving the installer. Usage:
-//   node home.mjs new [agent...]        create a scratch home with those agent folders (default: all five), print its path
+//   node home.mjs new [agent...]        create a scratch home with those agent folders (default: all seven), print its path
 //   node home.mjs snapshot <home>       print every entry under it with a content hash, sorted
 //   node home.mjs link <home> <agent> <skill>   put a junction named <skill> in that agent's skills folder
 //   node home.mjs remove <home>         delete a scratch home this script created
@@ -9,9 +9,9 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 
-const MARK = '.verify-pstack-orca-home'
-const AGENT_HOME = { claude: '.claude', codex: '.codex', antigravity: '.gemini', cursor: '.cursor', grok: '.grok' }
-const SKILLS = { claude: '.claude/skills', codex: '.agents/skills', antigravity: '.gemini/config/skills', cursor: '.cursor/skills', grok: '.grok/skills' }
+const MARK = '.verify-pstack-se-home'
+const AGENT_HOME = { claude: '.claude', codex: '.codex', antigravity: '.gemini', cursor: '.cursor', grok: '.grok', opencode: '.config/opencode', pi: '.pi' }
+const SKILLS = { claude: '.claude/skills', codex: '.agents/skills', antigravity: '.gemini/config/skills', cursor: '.cursor/skills', grok: '.grok/skills', opencode: '.config/opencode/skills', pi: '.pi/agent/skills' }
 
 function fail(message) {
   console.error(message)
@@ -38,7 +38,7 @@ const [command, ...args] = process.argv.slice(2)
 if (command === 'new') {
   const agents = args.length ? args : Object.keys(AGENT_HOME)
   for (const agent of agents) if (!AGENT_HOME[agent]) fail(`Unknown agent: ${agent}. Choose from: ${Object.keys(AGENT_HOME).join(', ')}`)
-  const home = mkdtempSync(join(tmpdir(), 'verify-pstack-orca-'))
+  const home = mkdtempSync(join(tmpdir(), 'verify-pstack-se-'))
   writeFileSync(join(home, MARK), '')
   for (const agent of agents) mkdirSync(join(home, AGENT_HOME[agent]), { recursive: true })
   console.log(home)

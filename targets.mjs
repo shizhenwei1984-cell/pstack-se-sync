@@ -89,7 +89,7 @@ export async function runTargets(action, options = {}) {
   const skips = []
   const host = { id: 'host', label: platform === 'win32' ? 'Windows' : platform, writeHome: home, agentHome: home }
   function apply(target, operation = action) {
-    const agentBundle = target.id === 'host' ? undefined : posix.join(target.agentHome, '.pstack-orca-sync')
+    const agentBundle = target.id === 'host' ? undefined : posix.join(target.agentHome, '.pstack-se-sync')
     const result = actions[operation]({ ...options, home: target.writeHome, agentBundle })
     if (result) results.push({ ...result, label: platform === 'win32' ? target.label : undefined })
   }

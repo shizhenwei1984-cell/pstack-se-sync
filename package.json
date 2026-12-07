@@ -1,0 +1,17 @@
+{
+  "name": "pstack-se-sync",
+  "version": "0.1.0",
+  "type": "module",
+  "private": false,
+  "bin": {
+    "pstack-se": "./scripts/place.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test scripts/policy.test.mjs scripts/refresh.test.mjs",
+    "test:py": "python3 -m unittest tests/test_readonly_guard.py tests/test_design_preflight.py tests/test_pre_pr_gate.py -v"
+  }
+}

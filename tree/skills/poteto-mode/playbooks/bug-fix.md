@@ -1,6 +1,6 @@
 ### Bug fix
 
-**You own this task. Plan, review, verify.** Delegate read-only source, log, trace, and commit investigation to the `explore` worker when configured, delegate implementation to the `bug-fix` worker, and evaluate evidence in the calling thread. Pick each subagent's reasoning level for the job, per the Subagents section.
+**You own this task. Plan, review, verify.** Delegate read-only source, log, trace, and commit investigation to the `explore` worker when configured, delegate implementation to the `bug-fix` worker, and evaluate evidence in the calling thread. Use delegated `se` roles only when the human explicitly requested orchestration; otherwise use the current agent or its native read-only subagent or native subagents. Pick each subagent's reasoning level for the job, per the Subagents section.
 
 Be scientific. Every shipped line traces to runtime evidence. Belt-and-suspenders that "might help" is a hypothesis, not a fix. It does not ship. When evidence refutes a hypothesis, revert what it motivated. The smallest change the evidence justifies ships, nothing more.
 
@@ -8,7 +8,7 @@ Be scientific. Every shipped line traces to runtime evidence. Belt-and-suspender
 2. Binary-search the cause. Form the candidate hypotheses, then rule them out until one survives. Seed them with a trace of the affected subsystem and the **why** skill for regression history. Each pass, take the split that cuts the most remaining problem space, get runtime evidence, eliminate. When program state is unclear, add instrumentation or logging and read it as the code runs. Don't guess. Drive a long or stubborn hunt with Cursor's `/loop` command. Confirm the surviving *mechanism* with runtime evidence before step 3's `architect` or an `interrogate` fan-out.
 3. Plan the fix. If it crosses a function boundary, `architect` first. Delegate implementation to a subagent using your configured bug-fix model (default `claude-opus-5-5-xhigh-fast`) with a specific scope.
 4. Verify on the same surface. The original repro now passes. "Inconclusive" or wrong-surface is not a pass. Flag it. Unit tests show branch behavior, not bug absence. When E2E acceptance applies and `e2e` is configured, hand off verification to a fresh `e2e` worker; for non-E2E independent verification, use a fresh `verification` worker (falling back to `swarm workers`).
-5. Stage the commits so the failing repro lands before the fix in git history. Apply Observed-Red TDD (`docs/harness/enhancements.md`) and the **tdd** skill before the first implementation edit, including fixes exercised only by integration tests, and retain the regression test in the suite.
+5. Stage the commits so the failing repro lands before the fix in git history. Apply Observed-Red TDD (`docs/harness/enhancements.md`) and the **tdd** skill before the first implementation edit, including fixes exercised only by integration tests, and retain the regression test in the suite. Use delegated `se` roles only when the human explicitly requested orchestration; otherwise use the current agent or its native read-only subagent or native subagents.
    This is the canonical **sequence-verifiable-units** principle skill, the failing test first and the fix on top.
 6. Run **Opening a PR**.
 

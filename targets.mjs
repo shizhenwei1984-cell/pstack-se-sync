@@ -92,6 +92,7 @@ export async function runTargets(action, options = {}) {
     const agentBundle = target.id === 'host' ? undefined : posix.join(target.agentHome, '.pstack-se-sync')
     const result = actions[operation]({ ...options, home: target.writeHome, agentBundle })
     if (result) results.push({ ...result, label: platform === 'win32' ? target.label : undefined })
+    return result
   }
   // Explicit scratch homes are isolated, including on Windows.
   const useWsl = platform === 'win32' && (!options.home || options.run)
@@ -128,8 +129,8 @@ export async function runTargets(action, options = {}) {
             operation = 'uninstall'
             skips.push(`${label}: no agents installed`)
           }
-          apply({ id: `wsl:${distro}`, label, agentHome, writeHome }, operation)
-          if (!dryRun && ['install', 'uninstall'].includes(action)) {
+          const applied = apply({ id: `wsl:${distro}`, label, agentHome, writeHome }, operation)
+          if (!dryRun && ['install', 'uninstall'].includes(action) && (action === 'install' || !applied?.keptBundle)) {
             records = records.filter(record => record.distro !== distro || record.agentHome !== agentHome)
             if (operation === 'install') records.push({ distro, agentHome })
             saveRegistry(home, records)

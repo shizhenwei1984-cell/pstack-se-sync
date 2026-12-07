@@ -134,6 +134,53 @@ test('every build-time rewrite in adapter/rewrites.json is applied to tree/', ()
   }
 })
 
+test('adapter enforces explicit human authorization before se orchestration', () => {
+  const adapter = readFileSync(join(ROOT, 'adapter', 'se.md'), 'utf8')
+  const normalized = adapter.replaceAll('\\|', '|')
+  for (const phrase of [
+    'explicit human request in the current conversation',
+    'not merely a provider mention',
+    'ordinary review',
+    'native subagent request',
+    'configured role binding',
+    'enabled capability',
+    'explore, prose / delegate-external-docs, comment-review, verification, e2e, TUI fallback, and setup-pstack validation',
+    'se agent send --to label:<name> --prompt <text> [--queue|--steer]',
+    'se agent send --from-file <path>',
+    'Read <pstack>/skills/poteto-mode/worker.md before anything else.',
+    'devin swe-2-1-medium xhigh',
+  ]) {
+    assert.ok(normalized.includes(phrase), `adapter/se.md missing: ${phrase}`)
+  }
+  assert.ok(!normalized.includes('devin swe-2-1-xhigh'), 'adapter keeps the invalid Devin model example')
+  assert.ok(
+    !normalized.includes('names another provider or model, or asks for orchestration'),
+    'provider mentions must not authorize orchestration',
+  )
+})
+
+test('generated skill rewrites carry the same orchestration authorization gate', () => {
+  const rewrites = JSON.parse(readFileSync(join(ROOT, 'adapter', 'rewrites.json'), 'utf8'))
+  const how = rewrites.filter((entry) => entry.file === 'skills/how/SKILL.md')
+  assert.ok(how.length > 0, 'missing /how rewrite')
+  for (const entry of how) {
+    assert.match(entry.replace, /explicit human request|explicitly requested orchestration/, '/how rewrite delegates without the human-request gate')
+    assert.match(entry.replace, /native read-only subagent|do the search yourself/, '/how rewrite lacks the ordinary-work fallback')
+  }
+
+  const poteto = rewrites.filter((entry) => entry.file === 'skills/poteto-mode/SKILL.md').map((entry) => entry.replace).join('\n')
+  assert.match(poteto, /explicit human request|explicitly requested orchestration/)
+  for (const entry of rewrites) {
+    if (/(explore|verification|e2e|comment-review|prose)/.test(entry.replace)) {
+      assert.match(
+        entry.replace,
+        /explicitly requested orchestration|explicit human request|orchestration was explicitly requested/,
+        `${entry.file} rewrite routes a role without the human-request gate`,
+      )
+    }
+  }
+})
+
 test('building and checking the tree uses Git executable modes', { skip: process.platform === 'win32' }, async (t) => {
   const fixture = mkdtempSync(join(tmpdir(), 'pstack-tree-mode-'))
   t.after(() => rmSync(fixture, { recursive: true, force: true }))

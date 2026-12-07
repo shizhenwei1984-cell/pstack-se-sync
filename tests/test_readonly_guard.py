@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -163,6 +164,76 @@ class ReadonlyGuardTest(unittest.TestCase):
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_snapshot_and_check_preserve_index_bytes_and_mtime_after_stat_change(self):
+        target = self.repo / "clean.txt"
+        stat = target.stat()
+        os.utime(target, ns=(stat.st_atime_ns + 3_000_000_000, stat.st_mtime_ns + 3_000_000_000))
+        index = self.repo / ".git" / "index"
+        before_bytes = index.read_bytes()
+        before_mtime = index.stat().st_mtime_ns
+
+        baseline, _ = self.snapshot()
+        self.assertEqual(index.read_bytes(), before_bytes)
+        self.assertEqual(index.stat().st_mtime_ns, before_mtime)
+        self.check(0, baseline)
+        self.assertEqual(index.read_bytes(), before_bytes)
+        self.assertEqual(index.stat().st_mtime_ns, before_mtime)
+
+    def test_subdirectory_repo_is_rejected_as_not_the_worktree_root(self):
+        subdir = self.repo / "subdir"
+        subdir.mkdir()
+        result = self.run_guard(2, "snapshot", "--repo", subdir, "--out", self.repo.parent / "subdir-baseline.json")
+        self.assertEqual(json.loads(result.stderr)["error"], "repo_not_root")
+
+    def test_detects_mutation_inside_existing_nested_git_repo(self):
+        nested = self.repo / "nested-repo"
+        nested.mkdir()
+        subprocess.check_output(["git", "-C", str(nested), "init", "-q", "-b", "main"])
+        (nested / "seed.txt").write_text("seed\n", encoding="utf-8")
+        subprocess.check_output([
+            "git", "-C", str(nested), "-c", "user.name=Test", "-c",
+            "user.email=test@example.invalid", "add", ".",
+        ])
+        subprocess.check_output([
+            "git", "-C", str(nested), "-c", "user.name=Test", "-c",
+            "user.email=test@example.invalid", "commit", "-qm", "seed",
+        ])
+        baseline, data = self.snapshot()
+        self.assertTrue(any(path.startswith("nested-repo") for path in data["untracked"]))
+
+        (nested / "new.txt").write_text("unauthorized nested edit\n", encoding="utf-8")
+        report = self.check(1, baseline)
+        self.assertTrue(any(v["path"].startswith("nested-repo/") for v in report["violations"]))
+
+    def test_detects_mode_change_when_core_filemode_is_false(self):
+        self.git("config", "core.filemode", "false")
+        baseline, _ = self.snapshot()
+        os.chmod(self.repo / "clean.txt", 0o755)
+        report = self.check(1, baseline)
+        self.assertTrue(any(v["path"] == "clean.txt" for v in report["violations"]))
+
+    def test_tracked_directory_replaced_by_file_is_a_json_violation_not_a_crash(self):
+        self.write("folder/child.txt", "child\n")
+        self.git("add", "folder/child.txt")
+        self.git("commit", "-qm", "add folder child")
+        baseline, _ = self.snapshot()
+
+        shutil.rmtree(self.repo / "folder")
+        self.write("folder", "replacement\n")
+        report = self.check(1, baseline)
+        self.assertTrue(any(v["path"] in {"folder", "folder/child.txt"} for v in report["violations"]))
+
+    def test_malformed_baseline_section_types_are_exit_2_with_json_stderr(self):
+        baseline, data = self.snapshot()
+        original = json.loads(json.dumps(data))
+        for key in ("index_entries", "worktree_tracked", "untracked"):
+            with self.subTest(key=key):
+                malformed = json.loads(json.dumps(original))
+                malformed[key] = []
+                baseline.write_text(json.dumps(malformed), encoding="utf-8")
+                result = self.run_guard(2, "check", "--repo", self.repo, "--baseline", baseline)
+                self.assertEqual(json.loads(result.stderr)["error"], "invalid baseline")
 
     def test_usage_invalid_repo_and_missing_baseline_are_exit_2_with_json_stderr(self):
         missing = self.repo.parent / "missing"

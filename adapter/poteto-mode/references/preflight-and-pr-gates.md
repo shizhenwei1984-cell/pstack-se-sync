@@ -41,7 +41,9 @@ Use any non-empty subset of these manifest entries. Paths in a manifest are rela
 
 ## Read-only guard
 
-Run `readonly_guard.py snapshot --repo <path> --out <baseline.json>` before dispatching a delegated read-only worker. The helper needs Python 3.10 or newer, uses only the standard library and Git, and never mutates the repository. Keep the baseline in a coordinator-owned task directory outside the repository when possible.
+Run `readonly_guard.py snapshot --repo <path> --out <baseline.json>` before dispatching a delegated read-only worker. The helper needs Python 3.10 or newer, uses only the standard library and Git, and never mutates the repository. `--repo` must resolve to the exact Git worktree root; a subdirectory exits 2 with `repo_not_root` so a caller cannot accidentally guard only part of a repository. Git subprocesses run with `GIT_OPTIONAL_LOCKS=0` and `diff.autoRefreshIndex=false`, so even a stat-only change cannot refresh `.git/index`. Keep the baseline in a coordinator-owned task directory outside the repository when possible.
+
+The protected scope is HEAD, the index, every tracked file's type/symlink target/executable bit (including mode-only changes under `core.filemode=false`), semantic tracked worktree differences, and every non-ignored untracked file or symlink. Untracked directories that Git summarizes as a single entry, including nested Git repositories, are walked recursively. Gitignored files and directories are outside the protected scope; build caches and dependency directories normally belong there.
 
 The worker runs `readonly_guard.py check --repo <path> --baseline <baseline.json>` before reporting. It must not run `git checkout`, `git reset`, or `git clean` to mask edits. If the check exits 1, the worker reports `failed` with the violation list. The coordinator independently runs the same `check` command after the worker returns and rejects the report if unauthorized writes remain. Exit 0 prints `{"ok":true,"violations":[]}` when the repository still matches the baseline, including any dirt that was present before dispatch; exit 2 is a usage, repository, or baseline input error.
 

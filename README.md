@@ -22,7 +22,7 @@ pstack-se status
 pstack-se uninstall --prefix se-
 ```
 
-With `--prefix se-`, installed folders and skill names look like `se-poteto-mode`, while each stub marker still names the canonical source skill (`poteto-mode`) for doctor checks.
+With `--prefix se-`, installed folders and skill names look like `se-poteto-mode`, while each stub marker still names the canonical source skill (`poteto-mode`) for doctor checks. The installer records the active prefix in `~/.pstack-se-sync/INSTALL.json`. Plain `pstack-se status` counts placed stubs across every prefix and reports the active prefix; `pstack-se status --prefix se-` filters that count. A mismatched uninstall prefix is protective rather than destructive: it removes nothing, keeps the bundle and any WSL registration, and tells you which prefix to pass.
 
 Check an install without writing anything:
 
@@ -30,15 +30,23 @@ Check an install without writing anything:
 node scripts/doctor.mjs --home "$HOME"
 ```
 
-`doctor` exits 0 when every stub is present and current, 1 for broken or stale stubs, and 2 for bad arguments. It reports unprefixed Orca-owned stubs only as an informational hint.
+`doctor` exits 0 when every stub is present and current, 1 for broken, missing, mixed, corrupt, or stale stubs, and 2 for bad arguments. It reports Orca-owned stubs only as an informational hint unless they are mixed with a pstack-se marker, which is a conflict.
 
-On Windows, install also checks WSL distributions for agent folders in the default Linux user's home. Each matching distribution gets its own bundle and Linux paths in its skill entries. Status and uninstall include recorded WSL installations. Automatic refresh logic updates only running distributions. Docker Desktop distributions are skipped. An explicit CLI `--home` limits placement to that folder.
+On Windows, install also checks WSL distributions for agent folders in the default Linux user's home. Each matching distribution gets its own bundle and Linux paths in its skill entries. Status and uninstall include recorded WSL installations. Docker Desktop distributions are skipped. An explicit CLI `--home` limits placement to that folder.
+
+The shipped update path is to run the installer again, with the same prefix when one was used:
+
+```sh
+pstack-se install [--prefix <prefix>]
+```
+
+Reinstalling preserves your edited `pstack-models.md`. The internal refresh helper also preserves the recorded active prefix when its optional prefix argument is omitted; it refreshes only running WSL distributions.
 
 ## super.engineering adapter
 
 The [super.engineering adapter](adapter/se.md) maps Cursor-specific names to documented `se` commands. It keeps ordinary single-agent work on native subagents, uses `se layout` or `se team` only when the human explicitly asks for pstack orchestration or cross-provider/model work, forbids delegated workers from spawning more orchestration, and maps parallel-write isolation to external sandbox copies rather than app-managed worktrees.
 
-The adapter also defines the dual-layer read-only guard. Coordinators snapshot a repository with `readonly_guard.py` before dispatch; read-only workers self-check before reporting; coordinators independently recheck afterward. The helper is Python 3.10+ stdlib-only and is copied into `tree/skills/poteto-mode/scripts/readonly_guard.py` with executable mode.
+The adapter also defines the dual-layer read-only guard. Coordinators snapshot a repository with `readonly_guard.py` before dispatch; read-only workers self-check before reporting; coordinators independently recheck afterward. `--repo` must be the exact Git worktree root. The protected scope is HEAD, the index, every tracked file's type/symlink target/executable bit, semantic tracked worktree differences, and every non-ignored untracked file or symlink, including files inside nested Git repositories. Gitignored files are outside the protected scope. The helper is Python 3.10+ stdlib-only, uses non-writing Git invocations, and is copied into `tree/skills/poteto-mode/scripts/readonly_guard.py` with executable mode.
 
 ## Upstream releases
 

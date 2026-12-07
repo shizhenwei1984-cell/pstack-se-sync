@@ -3,7 +3,6 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, write
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import activate, { deactivate } from '../main.mjs'
 import { distroList, hasRegisteredDistro, runTargets } from '../targets.mjs'
 import { install, refreshInstalled, status, summarize, uninstall } from '../skill-placement.mjs'
 
@@ -16,7 +15,7 @@ test('automatically refreshes an existing install and preserves model and custom
   cpSync(new URL('../tree', import.meta.url), workspace, { recursive: true })
 
   const options = { home, tree: workspace }
-  const installed = join(home, '.pstack-orca-sync')
+  const installed = join(home, '.pstack-se-sync')
   assert.equal(refreshInstalled(options), null)
   assert.equal(existsSync(installed), false)
 
@@ -61,7 +60,7 @@ test('dry-run does not seed default models and reinstall preserves edited models
 
   const dry = install({ home, dryRun: true })
   assert.equal(dry.seededModels, true)
-  const modelsPath = join(home, '.pstack-orca-sync', 'pstack-models.md')
+  const modelsPath = join(home, '.pstack-se-sync', 'pstack-models.md')
   assert.equal(existsSync(modelsPath), false)
 
   const first = install({ home })
@@ -75,15 +74,69 @@ test('dry-run does not seed default models and reinstall preserves edited models
   assert.equal(readFileSync(modelsPath, 'utf8'), '# custom override\n')
 })
 
+test('opencode and pi roots use the super.engineering home, marker, and adapter paths', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pstack-se-roots-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'home')
+  mkdirSync(join(home, '.config', 'opencode'), { recursive: true })
+  mkdirSync(join(home, '.pi'), { recursive: true })
+
+  install({ home })
+  for (const [skillsRoot, label] of [
+    [join(home, '.config', 'opencode', 'skills'), 'opencode'],
+    [join(home, '.pi', 'agent', 'skills'), 'pi'],
+  ]) {
+    const stub = join(skillsRoot, 'poteto-mode')
+    const text = readFileSync(join(stub, 'SKILL.md'), 'utf8')
+    assert.ok(text.includes('/docs/harness/se.md'), `${label} stub does not point at se.md`)
+    assert.ok(text.includes('/skills/poteto-mode/SKILL.md'), `${label} stub does not point at the canonical skill`)
+    const marker = JSON.parse(readFileSync(join(stub, '.pstack-se-sync.json'), 'utf8'))
+    assert.equal(marker.skill, 'poteto-mode')
+    assert.equal(marker.prefix, '')
+    assert.ok(marker.version.includes('pstack '))
+  }
+  assert.ok(existsSync(join(home, '.pstack-se-sync', 'VERSION')))
+})
+
+test('prefixes place kebab-case stubs, coexist with Orca stubs, and clean retired prefixed stubs', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pstack-se-prefix-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'home')
+  const skills = join(home, '.claude', 'skills')
+  mkdirSync(join(skills, 'poteto-mode'), { recursive: true })
+  writeFileSync(join(skills, 'poteto-mode', 'SKILL.md'), 'orca-owned stub\n')
+  writeFileSync(join(skills, 'poteto-mode', '.pstack-orca-sync.json'), '{"version":"other"}\n')
+
+  install({ home, prefix: 'se-' })
+  assert.equal(readFileSync(join(skills, 'poteto-mode', 'SKILL.md'), 'utf8'), 'orca-owned stub\n')
+  const prefixed = join(skills, 'se-poteto-mode')
+  const text = readFileSync(join(prefixed, 'SKILL.md'), 'utf8')
+  assert.match(text, /^name: se-poteto-mode$/m)
+  assert.match(text, /^# se-poteto-mode$/m)
+  const marker = JSON.parse(readFileSync(join(prefixed, '.pstack-se-sync.json'), 'utf8'))
+  assert.equal(marker.skill, 'poteto-mode')
+  assert.equal(marker.prefix, 'se-')
+  assert.ok(existsSync(join(skills, 'se-tdd')))
+
+  install({ home })
+  assert.equal(existsSync(join(skills, 'se-tdd')), false)
+  assert.equal(readFileSync(join(skills, 'poteto-mode', 'SKILL.md'), 'utf8'), 'orca-owned stub\n')
+  assert.ok(existsSync(join(skills, 'tdd', '.pstack-se-sync.json')))
+  assert.equal(JSON.parse(readFileSync(join(skills, 'tdd', '.pstack-se-sync.json'), 'utf8')).prefix, '')
+
+  assert.throws(() => install({ home, prefix: 'SE-' }), /prefix/)
+  assert.throws(() => install({ home, prefix: 'bad_prefix' }), /prefix/)
+})
+
 test('WSL discovery, native placement, running-only refresh and registered uninstall', async t => {
   const root = mkdtempSync(join(tmpdir(), 'pstack-wsl-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const linux = join(root, 'fake-unc')
   const home = join(root, 'host')
-  const bundle = join(linux, '.pstack-orca-sync')
+  const bundle = join(linux, '.pstack-se-sync')
   const skills = join(linux, '.agents', 'skills')
   const models = join(bundle, 'pstack-models.md')
-  const registry = join(home, '.pstack-orca-sync', 'wsl-targets.json')
+  const registry = join(home, '.pstack-se-sync', 'wsl-targets.json')
   const stub = join(skills, 'setup-pstack', 'SKILL.md')
   const own = join(skills, 'tdd', 'SKILL.md')
   mkdirSync(join(linux, '.codex'), { recursive: true })
@@ -116,7 +169,7 @@ test('WSL discovery, native placement, running-only refresh and registered unins
   assert.equal(calls.filter(args => args[0] === '-d').length, 2)
   assert.match(summarize(installed), /codex \(WSL Ubuntu\): \d+ skills/)
   const content = readFileSync(stub, 'utf8')
-  assert.ok(content.includes('/home/lee/.pstack-orca-sync/skills/setup-pstack/SKILL.md'))
+  assert.ok(content.includes('/home/lee/.pstack-se-sync/skills/setup-pstack/SKILL.md'))
   assert.doesNotMatch(content, /[A-Z]:\/|\\|\/mnt\/c\//i)
   assert.match(readFileSync(join(skills, 'how', 'agents', 'openai.yaml'), 'utf8'), /allow_implicit_invocation: false/)
   assert.equal(readFileSync(own, 'utf8'), 'my skill')
@@ -154,8 +207,8 @@ test('WSL discovery failures leave host placement usable and empty distros untou
     ...options, run: async args => args[0] === '-l' ? Buffer.from('Empty', 'utf16le') : Buffer.from('/root')
   })
   assert.match(summarize(noAgent), /WSL Empty: no agents installed/)
-  assert.equal(existsSync(join(empty, '.pstack-orca-sync')), false)
-  assert.equal(existsSync(join(home, '.pstack-orca-sync', 'wsl-targets.json')), false)
+  assert.equal(existsSync(join(empty, '.pstack-se-sync')), false)
+  assert.equal(existsSync(join(home, '.pstack-se-sync', 'wsl-targets.json')), false)
 })
 for (const encoding of ['utf8', 'utf16le']) {
   for (const bom of ['', '\uFEFF']) {
@@ -187,7 +240,7 @@ test('absent WSL never invokes the runner or resolves a WSL home', async t => {
   }
   assert.equal(summarize(await runTargets('refresh', options)), '')
   assert.equal(checks, 0)
-  const bundle = join(home, '.pstack-orca-sync')
+  const bundle = join(home, '.pstack-se-sync')
   mkdirSync(bundle)
   writeFileSync(join(bundle, 'wsl-targets.json'), JSON.stringify([{ distro: 'Gone', agentHome: '/root' }]))
   for (const name of ['install', 'status', 'uninstall']) {
@@ -210,7 +263,7 @@ test('Install forgets missing distros and cleans recorded homes with no agents',
     resolveHome: () => linux
   }
   await runTargets('install', options)
-  const registry = join(home, '.pstack-orca-sync', 'wsl-targets.json')
+  const registry = join(home, '.pstack-se-sync', 'wsl-targets.json')
   const records = JSON.parse(readFileSync(registry))
   records.push({ distro: 'Deleted', agentHome: '/root' })
   writeFileSync(registry, JSON.stringify(records))
@@ -220,7 +273,7 @@ test('Install forgets missing distros and cleans recorded homes with no agents',
   const user = join(skills, 'private')
   mkdirSync(user)
   writeFileSync(join(user, 'SKILL.md'), 'mine')
-  const models = join(linux, '.pstack-orca-sync', 'pstack-models.md')
+  const models = join(linux, '.pstack-se-sync', 'pstack-models.md')
   writeFileSync(models, 'choices')
   await runTargets('install', { ...options, dryRun: true })
   assert.deepEqual(JSON.parse(readFileSync(registry)), records)
@@ -230,41 +283,4 @@ test('Install forgets missing distros and cleans recorded homes with no agents',
   assert.equal(existsSync(stub), false)
   assert.equal(readFileSync(join(user, 'SKILL.md'), 'utf8'), 'mine')
   assert.equal(readFileSync(models, 'utf8'), 'choices')
-})
-
-test('periodic refresh shares the command queue, recovers from errors and stops on deactivate', async t => {
-  const home = mkdtempSync(join(tmpdir(), 'pstack-timer-'))
-  t.after(() => { deactivate(); rmSync(home, { recursive: true, force: true }) })
-  const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
-  const logs = []
-  const handlers = {}
-  const orca = {
-    host: { call() {} }, log: message => logs.push(message),
-    commands: { register() {} }, panels: { handle(name, handler) { handlers[name] = handler } }
-  }
-  let checks = 0
-  let release
-  const gate = new Promise(resolve => { release = resolve })
-  await activate(orca, {
-    intervalMs: 10, platform: 'win32', hostOptions: { home },
-    async targets(action) {
-      if (action === 'refresh') {
-        checks++
-        if (checks === 1) throw Error('discovery failed')
-      } else await gate
-      return { results: [], skips: [] }
-    }
-  })
-  const install = handlers.install({ dryRun: true })
-  await delay(50)
-  assert.equal(checks, 1)
-  release()
-  await install
-  await delay(40)
-  assert.ok(checks > 1)
-  deactivate()
-  const stopped = checks
-  await delay(40)
-  assert.equal(checks, stopped)
-  assert.deepEqual(logs, ['Error: discovery failed'])
 })

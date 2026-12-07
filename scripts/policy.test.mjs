@@ -19,8 +19,8 @@ function walk(dir) {
 
 test('adapter overlays match tree copies byte for byte', () => {
   assert.equal(
-    readFileSync(join(ROOT, 'adapter', 'orca.md'), 'utf8'),
-    readFileSync(join(ROOT, 'tree', 'docs', 'harness', 'orca.md'), 'utf8'),
+    readFileSync(join(ROOT, 'adapter', 'se.md'), 'utf8'),
+    readFileSync(join(ROOT, 'tree', 'docs', 'harness', 'se.md'), 'utf8'),
   )
   assert.equal(
     readFileSync(join(ROOT, 'adapter', 'enhancements.md'), 'utf8'),
@@ -30,6 +30,7 @@ test('adapter overlays match tree copies byte for byte', () => {
   for (const rel of [
     'scripts/design_preflight.py',
     'scripts/pre_pr_gate.py',
+    'scripts/readonly_guard.py',
     'references/preflight-and-pr-gates.md',
   ]) {
     assert.ok(existsSync(join(overlayDir, rel)), `missing adapter overlay ${rel}`)
@@ -44,33 +45,41 @@ test('adapter overlays match tree copies byte for byte', () => {
   }
 })
 
-test('adapter/orca.md covers every Cursor term required by scripts/build-tree.mjs', () => {
+test('the super.engineering port replaces Orca plugin artifacts', () => {
+  for (const rel of ['orca-plugin.json', 'main.mjs', 'adapter/orca.md', '.agents/skills/verify-pstack-orca/SKILL.md']) {
+    assert.equal(existsSync(join(ROOT, rel)), false, `retired Orca artifact remains: ${rel}`)
+  }
+  assert.ok(existsSync(join(ROOT, 'package.json')), 'missing CLI package.json')
+  assert.ok(existsSync(join(ROOT, '.agents', 'skills', 'verify-pstack-se', 'SKILL.md')), 'missing verify-pstack-se skill')
+})
+
+test('adapter/se.md covers every Cursor term required by scripts/build-tree.mjs', () => {
   const buildScript = readFileSync(join(ROOT, 'scripts', 'build-tree.mjs'), 'utf8')
-  const adapter = readFileSync(join(ROOT, 'adapter', 'orca.md'), 'utf8')
+  const adapter = readFileSync(join(ROOT, 'adapter', 'se.md'), 'utf8')
   const keys = [...buildScript.matchAll(/\{\s*key:\s*(["'`])(.+?)\1\s*,/g)].map((m) => m[2])
   assert.ok(keys.length >= 25, 'expected build-tree TERMS keys')
   for (const key of keys) {
-    assert.ok(adapter.includes(key), `adapter/orca.md is missing TERMS key: ${key}`)
+    assert.ok(adapter.includes(key), `adapter/se.md is missing TERMS key: ${key}`)
   }
   assert.ok(adapter.includes('Run another pstack skill'))
 })
 
 test('fork model defaults and policy invariants are present', () => {
   const models = readFileSync(join(ROOT, 'adapter', 'pstack-models.md'), 'utf8')
-  const adapter = readFileSync(join(ROOT, 'adapter', 'orca.md'), 'utf8')
+  const adapter = readFileSync(join(ROOT, 'adapter', 'se.md'), 'utf8')
   const enhancements = readFileSync(join(ROOT, 'adapter', 'enhancements.md'), 'utf8')
 
   for (const line of [
     'delegate-external-docs: true',
     'explore: cursor composer-2.5',
     'generalPurpose: cursor composer-2.5',
-    'judgment: antigravity gemini-4-neon-xhigh',
-    'prose: antigravity gemini-4-hydrogen-high',
-    'e2e: antigravity gemini-4-neon-high',
-    'arena runners: codex gpt-6.2-astra high, antigravity gemini-4-neon-xhigh',
-    'arena cross-judge pool: codex gpt-6.2-astra high, antigravity gemini-4-neon-xhigh',
-    'interrogate reviewers: codex gpt-6.2-astra high, antigravity gemini-4-neon-xhigh',
-    'comment-review: antigravity gemini-4-hydrogen-medium',
+    'judgment: antigravity gemini-4-neon xhigh',
+    'prose: antigravity gemini-4-hydrogen high',
+    'e2e: antigravity gemini-4-neon high',
+    'arena runners: codex gpt-6.2-astra high, antigravity gemini-4-neon xhigh',
+    'arena cross-judge pool: codex gpt-6.2-astra high, antigravity gemini-4-neon xhigh',
+    'interrogate reviewers: codex gpt-6.2-astra high, antigravity gemini-4-neon xhigh',
+    'comment-review: antigravity gemini-4-hydrogen medium',
   ]) {
     assert.ok(models.includes(line), `adapter/pstack-models.md missing: ${line}`)
   }
@@ -84,8 +93,12 @@ test('fork model defaults and policy invariants are present', () => {
     'Parent review',
     'Interrogate working-tree copy',
     '<project>/.pstack-models.md',
+    'se team run',
+    'se layout capabilities --output json',
+    'readonly_guard.py snapshot',
+    'super.engineering custom role set',
   ]) {
-    assert.ok(adapter.includes(phrase), `adapter/orca.md missing: ${phrase}`)
+    assert.ok(adapter.includes(phrase), `adapter/se.md missing: ${phrase}`)
   }
 
   for (const phrase of [
@@ -100,6 +113,7 @@ test('fork model defaults and policy invariants are present', () => {
     'validation-evidence.py',
     'design_preflight.py',
     'pre_pr_gate.py',
+    'readonly_guard.py',
   ]) {
     assert.ok(enhancements.includes(phrase), `adapter/enhancements.md missing: ${phrase}`)
   }
@@ -131,7 +145,7 @@ test('building and checking the tree uses Git executable modes', { skip: process
   }
   const script = make('fork/scripts/build-tree.mjs')
   copyFileSync(join(ROOT, 'scripts', 'build-tree.mjs'), script)
-  make('fork/adapter/orca.md')
+  make('fork/adapter/se.md')
   const executable = make('fork/adapter/poteto-mode/scripts/gate.py', '#!/usr/bin/env python3\n')
   chmodSync(executable, 0o755)
   make('cursor/pstack/skills/poteto-mode/SKILL.md', '---\nname: poteto-mode\n---\n# Poteto mode\n')

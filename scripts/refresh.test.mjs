@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { distroList, hasRegisteredDistro, runTargets } from '../targets.mjs'
-import { install, refreshInstalled, status, summarize, uninstall } from '../skill-placement.mjs'
+import { install, inspectStub, MARKER, refreshInstalled, status, summarize, uninstall } from '../skill-placement.mjs'
 
 test('automatically refreshes an existing install and preserves model and custom skill files', t => {
   const root = mkdtempSync(join(tmpdir(), 'pstack-sync-test-'))
@@ -305,6 +305,74 @@ function makeFixtureTree(root, skills = ['a-one', 'z-last']) {
   for (const skill of skills) writeFixtureSkill(root, skill)
 }
 
+function installWithInjectedFailure({ root, home, tree, prefix = '', writeContains = '', renameContains = '' }) {
+  const harness = join(root, 'fs-injection-harness')
+  mkdirSync(harness, { recursive: true })
+  const loader = join(harness, 'loader.mjs')
+  const mockFs = join(harness, 'mock-fs.mjs')
+  const runner = join(harness, 'runner.mjs')
+  writeFileSync(loader, [
+    'export async function resolve(specifier, context, nextResolve) {',
+    '  if (specifier === \'node:fs\') return { url: new URL(\'./mock-fs.mjs\', import.meta.url).href, shortCircuit: true }',
+    '  return nextResolve(specifier, context)',
+    '}',
+    '',
+  ].join('\n'))
+  writeFileSync(mockFs, [
+    'import { createRequire } from \'node:module\'',
+    'const fs = createRequire(import.meta.url)(\'node:fs\')',
+    'let writeNeedle = process.env.PSTACK_TEST_FAIL_WRITE_CONTAINS || \'\'',
+    'let renameNeedle = process.env.PSTACK_TEST_FAIL_RENAME_CONTAINS || \'\'',
+    'export const writeFileSync = (path, ...args) => {',
+    '  if (writeNeedle && String(path).includes(writeNeedle)) {',
+    '    writeNeedle = \'\'',
+    '    const data = typeof args[0] === \'string\' ? args[0].slice(0, 8) : args[0]',
+    '    fs.writeFileSync(path, data)',
+    '    throw new Error(\'injected short write\')',
+    '  }',
+    '  return fs.writeFileSync(path, ...args)',
+    '}',
+    'export const renameSync = (from, to) => {',
+    '  if (renameNeedle && String(from).includes(renameNeedle)) {',
+    '    renameNeedle = \'\'',
+    '    throw new Error(\'injected rename failure\')',
+    '  }',
+    '  return fs.renameSync(from, to)',
+    '}',
+    'export const cpSync = fs.cpSync',
+    'export const lstatSync = fs.lstatSync',
+    'export const mkdirSync = fs.mkdirSync',
+    'export const mkdtempSync = fs.mkdtempSync',
+    'export const readdirSync = fs.readdirSync',
+    'export const readFileSync = fs.readFileSync',
+    'export const rmSync = fs.rmSync',
+    'export const rmdirSync = fs.rmdirSync',
+    'export const statSync = fs.statSync',
+    '',
+  ].join('\n'))
+  writeFileSync(runner, [
+    'const { install } = await import(process.env.PSTACK_TEST_MODULE)',
+    'install({',
+    '  home: process.env.PSTACK_TEST_HOME,',
+    '  tree: process.env.PSTACK_TEST_TREE,',
+    '  prefix: process.env.PSTACK_TEST_PREFIX ?? \'\',',
+    '})',
+    '',
+  ].join('\n'))
+  return spawnSync(process.execPath, ['--experimental-loader', loader, runner], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PSTACK_TEST_MODULE: new URL('../skill-placement.mjs', import.meta.url).href,
+      PSTACK_TEST_HOME: home,
+      PSTACK_TEST_TREE: tree,
+      PSTACK_TEST_PREFIX: prefix,
+      PSTACK_TEST_FAIL_WRITE_CONTAINS: writeContains,
+      PSTACK_TEST_FAIL_RENAME_CONTAINS: renameContains,
+    },
+  })
+}
+
 function claudeStatus(result) {
   return result.agents.find(entry => entry.agent === 'claude')
 }
@@ -415,6 +483,21 @@ test('wrong-prefix uninstall preserves active stubs, bundle, and WSL registry in
   })
 })
 
+test('install-time WSL uninstall that keeps the bundle preserves its registry entry', async t => {
+  const fixture = await installWslFixture(t, 'se-')
+  rmSync(join(fixture.linux, '.codex'), { recursive: true, force: true })
+
+  const result = await runTargets('install', { ...fixture.options, prefix: 'alt-' })
+  assert.match(summarize(result), /WSL Ubuntu: no agents installed/)
+  assert.equal(existsSync(join(fixture.skills, 'se-poteto-mode', 'SKILL.md')), true)
+  assert.equal(existsSync(fixture.bundleVersion), true)
+  assert.equal(existsSync(fixture.registry), true)
+  assert.deepEqual(JSON.parse(readFileSync(fixture.registry, 'utf8')), [{ distro: 'Ubuntu', agentHome: '/home/lee' }])
+
+  const seen = await runTargets('status', fixture.options)
+  assert.ok(seen.results.some(entry => entry.label === 'WSL Ubuntu'), summarize(seen))
+})
+
 test('injected prefix-switch failure preserves old stubs and retry succeeds cleanly', t => {
   const root = mkdtempSync(join(tmpdir(), 'pstack-se-atomic-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -439,6 +522,165 @@ test('injected prefix-switch failure preserves old stubs and retry succeeds clea
     assert.equal(existsSync(join(skillsRoot, `alt-${skill}`, 'SKILL.md')), true, `${skill} new stub missing`)
     assert.equal(existsSync(join(skillsRoot, `se-${skill}`)), false, `${skill} old stub survived successful retry`)
   }
+})
+
+test('multi-root prefix-switch publish failure retires nothing and retry succeeds', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pstack-se-multiroot-atomic-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'home')
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  mkdirSync(join(home, '.codex'), { recursive: true })
+  const tree = join(root, 'fixture-tree')
+  makeFixtureTree(tree)
+  install({ home, tree, prefix: 'se-' })
+
+  const failed = installWithInjectedFailure({
+    root, home, tree, prefix: 'alt-', writeContains: join(home, '.agents', 'skills'),
+  })
+  assert.notEqual(failed.status, 0, failed.stdout + failed.stderr)
+  for (const skillsRoot of [join(home, '.claude', 'skills'), join(home, '.agents', 'skills')]) {
+    for (const skill of ['a-one', 'z-last']) {
+      assert.equal(existsSync(join(skillsRoot, `se-${skill}`, 'SKILL.md')), true, `${skillsRoot} retired se-${skill}`)
+    }
+  }
+
+  install({ home, tree, prefix: 'alt-' })
+  for (const skillsRoot of [join(home, '.claude', 'skills'), join(home, '.agents', 'skills')]) {
+    for (const skill of ['a-one', 'z-last']) {
+      assert.equal(existsSync(join(skillsRoot, `alt-${skill}`, 'SKILL.md')), true)
+      assert.equal(existsSync(join(skillsRoot, `se-${skill}`)), false)
+    }
+  }
+})
+
+test('short marker write keeps the existing marker valid and retry succeeds', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pstack-se-marker-atomic-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'home')
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  const tree = join(root, 'fixture-tree')
+  makeFixtureTree(tree)
+  install({ home, tree, prefix: 'se-' })
+  const markerPath = join(home, '.claude', 'skills', 'se-a-one', MARKER)
+  const before = readFileSync(markerPath, 'utf8')
+
+  const failed = installWithInjectedFailure({ root, home, tree, prefix: 'se-', writeContains: markerPath })
+  assert.notEqual(failed.status, 0, failed.stdout + failed.stderr)
+  assert.equal(readFileSync(markerPath, 'utf8'), before)
+
+  install({ home, tree, prefix: 'se-' })
+  const marker = JSON.parse(readFileSync(markerPath, 'utf8'))
+  assert.equal(marker.skill, 'a-one')
+  assert.equal(marker.prefix, 'se-')
+})
+
+test('failed VERSION publication does not commit metadata or retire old stubs', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pstack-se-metadata-atomic-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'home')
+  const skillsRoot = join(home, '.claude', 'skills')
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  const tree = join(root, 'fixture-tree')
+  makeFixtureTree(tree)
+  install({ home, tree, prefix: 'se-' })
+  const newer = join(root, 'newer-tree')
+  cpSync(tree, newer, { recursive: true })
+  writeFileSync(join(newer, 'VERSION'), 'pstack 0.0.1-fixture\n')
+
+  const failed = installWithInjectedFailure({
+    root, home, tree: newer, prefix: 'alt-', renameContains: 'VERSION.next',
+  })
+  assert.notEqual(failed.status, 0, failed.stdout + failed.stderr)
+  const metadata = JSON.parse(readFileSync(join(home, '.pstack-se-sync', 'INSTALL.json'), 'utf8'))
+  assert.equal(metadata.prefix, 'se-')
+  assert.equal(metadata.version, 'pstack 0.0.0-fixture')
+  assert.equal(existsSync(join(skillsRoot, 'se-a-one', 'SKILL.md')), true)
+
+  install({ home, tree: newer, prefix: 'alt-' })
+  const retried = JSON.parse(readFileSync(join(home, '.pstack-se-sync', 'INSTALL.json'), 'utf8'))
+  assert.equal(retried.prefix, 'alt-')
+  assert.equal(retried.version, 'pstack 0.0.1-fixture')
+  assert.equal(existsSync(join(skillsRoot, 'alt-a-one', 'SKILL.md')), true)
+  assert.equal(existsSync(join(skillsRoot, 'se-a-one')), false)
+  assert.equal(existsSync(join(home, '.pstack-se-sync', 'VERSION.next')), false)
+  assert.equal(existsSync(join(home, '.pstack-se-sync', 'INSTALL.json.next')), false)
+})
+
+test('abandoned staging and pending metadata are cleaned without holding the bundle hostage', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pstack-se-staging-recovery-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'home')
+  const skillsRoot = join(home, '.claude', 'skills')
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  const tree = join(root, 'fixture-tree')
+  makeFixtureTree(tree)
+  install({ home, tree, prefix: 'se-' })
+  const target = join(home, '.pstack-se-sync')
+  const abandoned = [
+    join(skillsRoot, '.pstack-se-sync-staging-empty'),
+    join(skillsRoot, '.pstack-se-sync-staging-corrupt'),
+  ]
+  const seedInterruptedState = () => {
+    mkdirSync(abandoned[0], { recursive: true })
+    mkdirSync(abandoned[1], { recursive: true })
+    writeFileSync(join(abandoned[1], 'SKILL.md'), 'interrupted\n')
+    writeFileSync(join(abandoned[1], MARKER), '{"version')
+    writeFileSync(join(target, 'VERSION.next'), 'stale version\n')
+    writeFileSync(join(target, 'INSTALL.json.next'), 'stale metadata\n')
+  }
+
+  seedInterruptedState()
+  install({ home, tree, prefix: 'se-' })
+  for (const path of [...abandoned, join(target, 'VERSION.next'), join(target, 'INSTALL.json.next')]) {
+    assert.equal(existsSync(path), false, `${path} survived install recovery`)
+  }
+
+  seedInterruptedState()
+  const result = uninstall({ home, tree, prefix: 'se-' })
+  assert.equal(result.keptBundle, false)
+  for (const path of [...abandoned, join(target, 'VERSION'), join(target, 'INSTALL.json')]) {
+    assert.equal(existsSync(path), false, `${path} survived uninstall recovery`)
+  }
+})
+
+test('empty object markers are corrupt across status, install, uninstall, and doctor', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pstack-se-empty-marker-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'home')
+  const skillsRoot = join(home, '.claude', 'skills')
+  const blocked = join(skillsRoot, 'a-one')
+  mkdirSync(blocked, { recursive: true })
+  writeFileSync(join(blocked, 'SKILL.md'), 'user skill\n')
+  writeFileSync(join(blocked, MARKER), '{}\n')
+  writeFileSync(join(blocked, '.pstack-orca-sync.json'), '{"version":"other"}\n')
+  assert.equal(inspectStub(blocked).ownership, 'corrupt')
+  const tree = join(root, 'fixture-tree')
+  makeFixtureTree(tree)
+
+  install({ home, tree })
+  assert.equal(readFileSync(join(blocked, 'SKILL.md'), 'utf8'), 'user skill\n')
+  assert.equal(readFileSync(join(blocked, MARKER), 'utf8'), '{}\n')
+  assert.equal(claudeStatus(status({ home })).placed, 1)
+
+  uninstall({ home, tree })
+  assert.equal(readFileSync(join(blocked, 'SKILL.md'), 'utf8'), 'user skill\n')
+  install({ home, tree })
+  assert.equal(readFileSync(join(blocked, 'SKILL.md'), 'utf8'), 'user skill\n')
+
+  const doctor = runDoctor(home)
+  const output = doctor.stdout + doctor.stderr
+  assert.equal(doctor.status, 1, output)
+  assert.match(output, /corrupt marker/i)
+})
+
+test('plain status summary includes the active prefix', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pstack-se-status-summary-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'home')
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  install({ home, prefix: 'se-' })
+
+  assert.match(summarize(status({ home })), /^active prefix: se-$/m)
 })
 
 test('corrupt null and mixed markers are preserved and reported without crashes', t => {

@@ -2,7 +2,7 @@
 // Checks an install without writing: each stub must point at a pstack home that has its skill, and carry the installed version.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { activeInstallPrefix, agentRoots, inspectStub, pstackHome, readInstallMetadata } from '../skill-placement.mjs'
+import { activeInstallPrefix, agentRoots, inspectStub, installedVersion, pstackHome, readInstallMetadata } from '../skill-placement.mjs'
 
 const USAGE = 'Usage: node scripts/doctor.mjs --home <dir>'
 const SHOWN = 5
@@ -67,7 +67,7 @@ const home = resolve(value)
 if (!isFolder(home)) fail(`Not a folder: ${home}`)
 
 const target = pstackHome(home)
-const installed = clean(attempt(() => readFileSync(join(target, 'VERSION'), 'utf8')))
+const installed = clean(installedVersion(home))
 console.log(`pstack home: ${target} (${installed.split('\n')[0] || 'no VERSION'})`)
 
 const skills = bundleSkills(target)

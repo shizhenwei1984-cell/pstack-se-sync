@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -61,6 +62,46 @@ class ReadonlyGuardTest(unittest.TestCase):
         self.write("unstaged.txt", "unstaged edit\n")
         self.write("untracked.txt", "already here\n")
         return self.snapshot()
+
+    def configure_upper_clean_filter(self):
+        marker = self.repo.parent / "clean-filter-invoked"
+        script = self.repo.parent / "clean-filter.sh"
+        script.write_text(
+            "#!/bin/sh\n"
+            "tr '[:lower:]' '[:upper:]'\n"
+            f"printf 'invoked\\n' >> {shlex.quote(str(marker))}\n",
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        self.git("config", "filter.upper.clean", shlex.quote(str(script)))
+        self.write(".gitattributes", "filtered.txt filter=upper\n")
+        return marker
+
+    def test_snapshot_and_check_never_execute_a_clean_filter(self):
+        marker = self.configure_upper_clean_filter()
+        self.write("filtered.txt", "base\n")
+        self.git("add", ".gitattributes", "filtered.txt")
+        self.git("commit", "-qm", "add filtered file")
+        self.write("filtered.txt", "abc\n")
+        self.git("add", "filtered.txt")
+        marker.unlink(missing_ok=True)
+
+        baseline, _ = self.snapshot()
+        self.assertFalse(marker.exists(), "snapshot executed the configured clean filter")
+        self.check(0, baseline)
+        self.assertFalse(marker.exists(), "check executed the configured clean filter")
+
+    def test_detects_raw_filtered_worktree_change_that_cleans_to_same_bytes(self):
+        marker = self.configure_upper_clean_filter()
+        self.write("filtered.txt", "abc\n")
+        self.git("add", ".gitattributes", "filtered.txt")
+        self.git("commit", "-qm", "add filtered file")
+        marker.unlink(missing_ok=True)
+        baseline, _ = self.snapshot()
+
+        self.write("filtered.txt", "aBc\n")
+        report = self.check(1, baseline)
+        self.assertTrue(any(v["path"] == "filtered.txt" for v in report["violations"]))
 
     def test_snapshot_of_existing_dirty_state_checks_clean_when_unchanged(self):
         baseline, data = self.make_dirty_baseline()
@@ -205,6 +246,23 @@ class ReadonlyGuardTest(unittest.TestCase):
         (nested / "new.txt").write_text("unauthorized nested edit\n", encoding="utf-8")
         report = self.check(1, baseline)
         self.assertTrue(any(v["path"].startswith("nested-repo/") for v in report["violations"]))
+
+    def test_outer_ignore_rules_apply_inside_collapsed_nested_git_repo(self):
+        self.write(".gitignore", "nested-repo/ignored.txt\n")
+        nested = self.repo / "nested-repo"
+        nested.mkdir()
+        subprocess.check_output(["git", "-C", str(nested), "init", "-q", "-b", "main"])
+        self.write("nested-repo/ignored.txt", "ignored seed\n")
+        self.write("nested-repo/keep.txt", "keep seed\n")
+        baseline, data = self.snapshot()
+        self.assertIn("nested-repo/keep.txt", data["untracked"])
+        self.assertNotIn("nested-repo/ignored.txt", data["untracked"])
+
+        self.write("nested-repo/ignored.txt", "ignored edit\n")
+        self.check(0, baseline)
+        self.write("nested-repo/keep.txt", "unauthorized nested edit\n")
+        report = self.check(1, baseline)
+        self.assertTrue(any(v["path"] == "nested-repo/keep.txt" for v in report["violations"]))
 
     def test_detects_mode_change_when_core_filemode_is_false(self):
         self.git("config", "core.filemode", "false")

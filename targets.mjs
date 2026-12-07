@@ -130,10 +130,15 @@ export async function runTargets(action, options = {}) {
             skips.push(`${label}: no agents installed`)
           }
           const applied = apply({ id: `wsl:${distro}`, label, agentHome, writeHome }, operation)
-          if (!dryRun && ['install', 'uninstall'].includes(action) && (action === 'install' || !applied?.keptBundle)) {
-            records = records.filter(record => record.distro !== distro || record.agentHome !== agentHome)
-            if (operation === 'install') records.push({ distro, agentHome })
-            saveRegistry(home, records)
+          if (!dryRun && ['install', 'uninstall'].includes(action)) {
+            if (operation === 'install') {
+              records = records.filter(record => record.distro !== distro || record.agentHome !== agentHome)
+              records.push({ distro, agentHome })
+              saveRegistry(home, records)
+            } else if (operation === 'uninstall' && !applied?.keptBundle) {
+              records = records.filter(record => record.distro !== distro || record.agentHome !== agentHome)
+              saveRegistry(home, records)
+            }
           }
         } catch (error) { skips.push(`${label}: ${error.message.split('\n')[0]}`) }
       }

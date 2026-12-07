@@ -65,6 +65,19 @@ function isFolder(path) {
   }
 }
 
+function markerSchemaError(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'marker is not an object'
+  if (typeof parsed.version !== 'string' || parsed.version.length === 0) return 'marker version is not a non-empty string'
+  if (typeof parsed.skill !== 'string' || !SKILL_PATTERN.test(parsed.skill)) return 'marker skill is not a valid skill name'
+  if ('prefix' in parsed && typeof parsed.prefix !== 'string') return 'marker prefix is not a string'
+  try {
+    validatePrefix(parsed.prefix ?? '')
+  } catch {
+    return 'marker prefix is not valid kebab-case'
+  }
+  return null
+}
+
 export function inspectStub(dir) {
   const kind = entryKind(dir)
   const foreignMarkers = kind === 'dir' ? FOREIGN_MARKERS.filter((name) => entryKind(join(dir, name)) === 'file') : []
@@ -74,13 +87,8 @@ export function inspectStub(dir) {
   if (hasMarker) {
     try {
       const parsed = JSON.parse(readFileSync(join(dir, MARKER), 'utf8'))
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        markerError = 'marker is not an object'
-      } else if ('prefix' in parsed && typeof parsed.prefix !== 'string') {
-        markerError = 'marker prefix is not a string'
-      } else {
-        marker = parsed
-      }
+      markerError = markerSchemaError(parsed)
+      if (!markerError) marker = { ...parsed, prefix: parsed.prefix ?? '' }
     } catch {
       markerError = 'marker is not valid JSON'
     }
@@ -88,8 +96,9 @@ export function inspectStub(dir) {
 
   let ownership
   if (kind !== 'dir') ownership = kind === 'none' ? 'none' : 'not-dir'
+  else if (hasMarker && !marker) ownership = 'corrupt'
   else if (hasMarker && foreignMarkers.length) ownership = 'mixed'
-  else if (hasMarker) ownership = marker ? 'ours' : 'corrupt'
+  else if (hasMarker) ownership = 'ours'
   else if (foreignMarkers.length) ownership = 'foreign'
   else ownership = 'user'
 
@@ -119,10 +128,13 @@ function scanSkillDirs(home) {
 export function readInstallMetadata(home = homedir()) {
   try {
     const parsed = JSON.parse(readFileSync(join(pstackHome(home), INSTALL_FILE), 'utf8'))
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.prefix === 'string') return parsed
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    if (typeof parsed.version !== 'string' || parsed.version.length === 0 || typeof parsed.prefix !== 'string') return null
+    validatePrefix(parsed.prefix)
+    return parsed
   } catch {
+    return null
   }
-  return null
 }
 
 function installedPrefixes(home) {
@@ -140,9 +152,49 @@ export function activeInstallPrefix(home = homedir()) {
   return prefixes.length === 1 ? prefixes[0] : null
 }
 
+export function installedVersion(home = homedir()) {
+  const metadata = readInstallMetadata(home)
+  if (metadata) return metadata.version
+  try {
+    return readFileSync(join(pstackHome(home), 'VERSION'), 'utf8').trim()
+  } catch {
+    return null
+  }
+}
+
 function writeFileAtomic(path, content) {
-  writeFileSync(`${path}.next`, content)
-  renameSync(`${path}.next`, path)
+  const pending = `${path}.next`
+  try {
+    writeFileSync(pending, content)
+    renameSync(pending, path)
+  } catch (error) {
+    rmSync(pending, { force: true })
+    throw error
+  }
+}
+
+function cleanupPendingMetadata(target) {
+  for (const name of [`${INSTALL_FILE}.next`, 'VERSION.next']) {
+    rmSync(join(target, name), { recursive: true, force: true })
+  }
+}
+
+function commitInstallMetadata(target, versionBytes, version, prefix) {
+  const installFile = join(target, INSTALL_FILE)
+  const versionFile = join(target, 'VERSION')
+  const installPending = `${installFile}.next`
+  const versionPending = `${versionFile}.next`
+  cleanupPendingMetadata(target)
+  try {
+    writeFileSync(installPending, `${JSON.stringify({ version, prefix })}\n`)
+    writeFileSync(versionPending, versionBytes)
+    renameSync(versionPending, versionFile)
+    renameSync(installPending, installFile)
+  } catch (error) {
+    rmSync(installPending, { force: true })
+    rmSync(versionPending, { force: true })
+    throw error
+  }
 }
 
 function removeIfEmpty(dir) {
@@ -172,7 +224,6 @@ This is a stub. pstack is installed at \`${root}\`.
 }
 
 function writeStubFiles(dir, skillText, markerText, policyText) {
-  writeFileSync(join(dir, MARKER), markerText)
   writeFileSync(join(dir, 'SKILL.md'), skillText)
   if (policyText) {
     mkdirSync(join(dir, 'agents'), { recursive: true })
@@ -181,6 +232,7 @@ function writeStubFiles(dir, skillText, markerText, policyText) {
     rmSync(join(dir, CODEX_POLICY), { force: true })
     removeIfEmpty(join(dir, 'agents'))
   }
+  writeFileAtomic(join(dir, MARKER), markerText)
 }
 
 function cleanupStaging(root) {
@@ -188,7 +240,7 @@ function cleanupStaging(root) {
   for (const name of readdirSync(root)) {
     if (!name.startsWith(STAGING_PREFIX)) continue
     const dir = join(root, name)
-    if (inspectStub(dir).ownership === 'ours') rmSync(dir, { recursive: true, force: true })
+    if (entryKind(dir) === 'dir') rmSync(dir, { recursive: true, force: true })
   }
 }
 
@@ -214,14 +266,25 @@ function publishStub(dir, skillText, markerText, policyText) {
 export function install({ home = homedir(), tree = TREE, defaultModels = DEFAULT_MODELS, dryRun = false, agentBundle, prefix = '' } = {}) {
   home = resolve(home)
   const target = pstackHome(home)
-  const version = readFileSync(join(tree, 'VERSION'), 'utf8').trim()
+  const versionBytes = readFileSync(join(tree, 'VERSION'))
+  const version = versionBytes.toString('utf8').trim()
   const skills = readdirSync(join(tree, 'skills'))
   validatePrefix(prefix, skills)
   const activeNames = new Set(skills.map((skill) => `${prefix}${skill}`))
+  const preparedSkills = skills.map((skill) => {
+    const source = readFileSync(join(tree, 'skills', skill, 'SKILL.md'), 'utf8')
+    return {
+      skill,
+      text: stub(skill, source, agentBundle ?? target, prefix),
+      markerText: `${JSON.stringify({ version, skill, prefix })}\n`,
+      manual: /^disable-model-invocation:\s*true\s*$/m.test(source),
+    }
+  })
   const modelsTarget = join(target, MODELS_FILE)
   const shouldSeedModels = Boolean(defaultModels) && entryKind(modelsTarget) === 'none' && entryKind(defaultModels) === 'file'
   if (!dryRun) {
     mkdirSync(target, { recursive: true })
+    cleanupPendingMetadata(target)
     // Why entry by entry: the user's model choices live beside these and must survive a copy that fails halfway.
     for (const name of readdirSync(tree)) {
       if (name === 'VERSION') continue
@@ -231,6 +294,7 @@ export function install({ home = homedir(), tree = TREE, defaultModels = DEFAULT
     if (shouldSeedModels) cpSync(defaultModels, modelsTarget)
   }
   const agents = []
+  const plans = []
   for (const { agent, agentHome, skills: root, codexPolicy } of agentRoots(home)) {
     if (!isFolder(agentHome)) {
       agents.push({ agent, root, status: 'not-installed', placed: 0, skipped: [] })
@@ -242,7 +306,7 @@ export function install({ home = homedir(), tree = TREE, defaultModels = DEFAULT
     }
     if (!dryRun) cleanupStaging(root)
     const retired = []
-    if (!dryRun && isFolder(root)) {
+    if (isFolder(root)) {
       for (const name of readdirSync(root)) {
         if (name.startsWith(STAGING_PREFIX) || activeNames.has(name)) continue
         const dir = join(root, name)
@@ -250,8 +314,10 @@ export function install({ home = homedir(), tree = TREE, defaultModels = DEFAULT
       }
     }
     const skipped = []
+    const publishes = []
     let placed = 0
-    for (const skill of skills) {
+    for (const prepared of preparedSkills) {
+      const { skill } = prepared
       const placedName = `${prefix}${skill}`
       const dir = join(root, placedName)
       // Why: anything already there without a valid marker is the user's own or a conflict; never overwrite it.
@@ -262,25 +328,25 @@ export function install({ home = homedir(), tree = TREE, defaultModels = DEFAULT
       }
       placed += 1
       if (dryRun) continue
-      const source = readFileSync(join(tree, 'skills', skill, 'SKILL.md'), 'utf8')
-      const text = stub(skill, source, agentBundle ?? target, prefix)
-      const markerText = `${JSON.stringify({ version, skill, prefix })}\n`
       // Why: Codex ignores `disable-model-invocation`; its own policy file keeps a manual skill manual.
-      const policyText = codexPolicy && /^disable-model-invocation:\s*true\s*$/m.test(source)
+      const policyText = codexPolicy && prepared.manual
         ? 'policy:\n  allow_implicit_invocation: false\n'
         : null
-      publishStub(dir, text, markerText, policyText)
-    }
-    if (!dryRun) {
-      for (const dir of retired) removeStub(dir)
+      publishes.push({ dir, text: prepared.text, markerText: prepared.markerText, policyText })
     }
     agents.push({ agent, root, status: 'ok', placed, skipped })
+    plans.push({ retired, publishes })
   }
   if (!dryRun) {
-    writeFileAtomic(join(target, INSTALL_FILE), `${JSON.stringify({ version, prefix })}\n`)
-    const pendingVersion = join(target, 'VERSION.next')
-    cpSync(join(tree, 'VERSION'), pendingVersion)
-    renameSync(pendingVersion, join(target, 'VERSION'))
+    for (const plan of plans) {
+      for (const published of plan.publishes) {
+        publishStub(published.dir, published.text, published.markerText, published.policyText)
+      }
+    }
+    commitInstallMetadata(target, versionBytes, version, prefix)
+    for (const plan of plans) {
+      for (const dir of plan.retired) removeStub(dir)
+    }
   }
   return { home: target, version, dryRun, seededModels: shouldSeedModels, prefix, agents }
 }
@@ -288,7 +354,9 @@ export function install({ home = homedir(), tree = TREE, defaultModels = DEFAULT
 export function refreshInstalled({ home = homedir(), tree = TREE, defaultModels = DEFAULT_MODELS, agentBundle, prefix } = {}) {
   const installed = join(pstackHome(home), 'VERSION')
   if (entryKind(installed) !== 'file') return null
-  if (readFileSync(installed).equals(readFileSync(join(tree, 'VERSION')))) return null
+  const versionBytes = readFileSync(join(tree, 'VERSION'))
+  const metadata = readInstallMetadata(home)
+  if (metadata?.version === versionBytes.toString('utf8').trim() && readFileSync(installed).equals(versionBytes)) return null
   let resolvedPrefix = prefix
   if (resolvedPrefix === undefined) {
     resolvedPrefix = activeInstallPrefix(home)
@@ -307,7 +375,7 @@ function removeStub(dir) {
 }
 
 function remainingMarkers(home, excluded = () => false) {
-  return scanSkillDirs(home).filter(({ inspection }) => inspection.hasMarker && !excluded(inspection))
+  return scanSkillDirs(home).filter(({ inspection, staging }) => !staging && inspection.hasMarker && !excluded(inspection))
 }
 
 export function uninstall({ home = homedir(), tree = TREE, dryRun = false, prefix } = {}) {
@@ -319,11 +387,15 @@ export function uninstall({ home = homedir(), tree = TREE, dryRun = false, prefi
   const ambiguous = activePrefix === null && knownPrefixes.length > 0
   const prefixMismatch = (activePrefix !== null && activePrefix !== requestedPrefix) || (prefix === undefined && ambiguous)
   const agents = []
+  const target = pstackHome(home)
+  if (!dryRun) cleanupPendingMetadata(target)
 
   for (const { agent, agentHome, skills: root } of agentRoots(home)) {
     let removed = 0
+    if (!dryRun) cleanupStaging(root)
     if (!prefixMismatch) {
       for (const name of isFolder(root) ? readdirSync(root) : []) {
+        if (name.startsWith(STAGING_PREFIX)) continue
         const dir = join(root, name)
         const inspection = inspectStub(dir)
         if (inspection.ownership !== 'ours' || inspection.prefix !== requestedPrefix) continue
@@ -346,10 +418,10 @@ export function uninstall({ home = homedir(), tree = TREE, dryRun = false, prefi
   const remaining = remainingMarkers(home, excluded)
   const remainingPrefixes = [...new Set(remaining.filter(({ inspection }) => inspection.marker).map(({ inspection }) => inspection.prefix))].sort()
   const keptBundle = prefixMismatch || remaining.length > 0
-  const target = pstackHome(home)
   const keptModels = entryKind(join(target, MODELS_FILE)) !== 'none'
   if (!dryRun && !keptBundle && entryKind(target) === 'dir') {
-    for (const name of new Set([...readdirSync(tree), INSTALL_FILE])) rmSync(join(target, name), { recursive: true, force: true })
+    const removable = new Set([...readdirSync(tree), INSTALL_FILE, `${INSTALL_FILE}.next`, 'VERSION.next'])
+    for (const name of removable) rmSync(join(target, name), { recursive: true, force: true })
     removeIfEmpty(target)
   }
   return { home: target, dryRun, keptModels, keptBundle, prefix: requestedPrefix, activePrefix, prefixMismatch, remainingPrefixes, agents }
@@ -360,11 +432,10 @@ export function status({ home = homedir(), prefix } = {}) {
   const filter = prefix === undefined ? null : prefix
   if (filter !== null) validatePrefix(filter)
   const target = pstackHome(home)
-  const versionFile = join(target, 'VERSION')
   const records = scanSkillDirs(home).filter(({ inspection, staging }) => !staging && inspection.marker && ['ours', 'mixed'].includes(inspection.ownership))
   return {
     home: target,
-    version: entryKind(versionFile) === 'file' ? readFileSync(versionFile, 'utf8').trim() : null,
+    version: installedVersion(home),
     prefix: filter,
     activePrefix: activeInstallPrefix(home),
     prefixes: installedPrefixes(home),
@@ -380,6 +451,12 @@ export function summarize(result) {
   if (result.results) return [...result.results.map(summarize), ...result.skips].join('\n')
   const suffix = result.label ? ` (${result.label})` : ''
   const lines = [`pstack home${suffix}: ${result.home}${result.version ? ` (${result.version.split('\n')[0]})` : ''}`]
+  if (Array.isArray(result.prefixes)) {
+    let active = '(none)'
+    if (result.activePrefix) active = result.activePrefix
+    else if (result.activePrefix === null && result.prefixes.length > 1) active = `ambiguous (${result.prefixes.join(', ')})`
+    lines.push(`active prefix${suffix}: ${active}`)
+  }
   if (result.dryRun) lines.unshift(`Dry run${suffix}: nothing was written.`)
   for (const entry of result.agents) {
     if (entry.status === 'not-installed') lines.push(`${entry.agent}${suffix}: agent not found, nothing placed`)

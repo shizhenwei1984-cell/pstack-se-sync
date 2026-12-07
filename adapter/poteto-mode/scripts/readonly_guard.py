@@ -70,11 +70,6 @@ def head_sha(repo):
     return result.stdout.decode("ascii", "replace").strip()
 
 
-def names_from_diff(repo, args):
-    result = run_git(repo, [*args, "-z"])
-    return set(zsplit(result.stdout))
-
-
 def index_entries(repo):
     result = run_git(repo, ["ls-files", "-s", "-z"])
     entries = {}
@@ -126,63 +121,47 @@ def semantic_staged(index, head):
     return staged
 
 
-def worktree_object_id(repo, path, metadata):
-    if metadata["type"] == "file":
-        result = run_git(repo, ["hash-object", f"--path={path}", "--", path], check=False)
-        if result.returncode:
-            return None
-        return result.stdout.decode("ascii", "replace").strip()
-    if metadata["type"] == "symlink":
-        result = run_git(repo, ["hash-object", "--stdin"], check=False, input_bytes=os.fsencode(metadata["target"]))
-        if result.returncode:
-            return None
-        return result.stdout.decode("ascii", "replace").strip()
-    return None
-
-
-def worktree_matches(repo, path, metadata, entry):
-    if entry is None or entry["mode"] == "conflict" or metadata["type"] == "missing":
-        return False
-    if entry["mode"] == "120000":
-        return metadata["type"] == "symlink" and worktree_object_id(repo, path, metadata) == entry["sha"]
-    if entry["mode"] in {"100644", "100755"}:
-        return metadata["type"] == "file" and worktree_object_id(repo, path, metadata) == entry["sha"]
-    return False
-
-
 def semantic_differences(repo, index, head, has_head):
-    raw_unstaged = names_from_diff(repo, ["diff-files", "--name-only"])
-    raw_from_head = names_from_diff(repo, ["diff-index", "--name-only", "HEAD"]) if has_head else set()
     staged = semantic_staged(index, head)
-    candidates = raw_unstaged | raw_from_head | staged
-    differing = set()
     statuses = {}
-    for path in sorted(candidates):
-        metadata = file_metadata(repo / path, include_hash=False)
+    for path in sorted(set(index) | set(head)):
+        metadata = file_metadata(repo / path)
         index_entry = stage0_entry(index.get(path, []))
         head_entry = head.get(path)
-        if index_entry is None:
-            differs_from_index = metadata["type"] != "missing"
-        else:
-            differs_from_index = not worktree_matches(repo, path, metadata, index_entry)
-        if has_head:
-            if head_entry is None:
-                differs_from_head = metadata["type"] != "missing"
-            else:
-                differs_from_head = not worktree_matches(repo, path, metadata, head_entry)
-        else:
-            differs_from_head = index_entry is not None
         markers = []
-        if differs_from_index:
+        if not raw_worktree_matches(metadata, index_entry):
             markers.append("worktree-differs-from-index")
         if path in staged:
             markers.append("index-differs-from-head")
-        if differs_from_head:
+        if has_head:
+            if not raw_worktree_matches(metadata, head_entry):
+                markers.append("worktree-differs-from-head")
+        elif index_entry is not None:
             markers.append("worktree-differs-from-head")
         if markers:
-            differing.add(path)
             statuses[path] = markers
-    return differing, statuses
+    return set(statuses), statuses
+
+
+def git_blob_sha1(data):
+    return hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + b"\0" + data).hexdigest()
+
+
+def raw_worktree_matches(metadata, entry):
+    if entry is None:
+        return metadata["type"] == "missing"
+    if entry["mode"] == "conflict" or metadata["type"] == "missing":
+        return False
+    if entry["mode"] == "120000":
+        return metadata["type"] == "symlink" and git_blob_sha1(os.fsencode(metadata["target"])) == entry["sha"]
+    if entry["mode"] in {"100644", "100755"}:
+        executable = bool(metadata["mode"] & 0o111) if metadata["mode"] is not None else False
+        return (
+            metadata["type"] == "file"
+            and metadata.get("git_sha1") == entry["sha"]
+            and executable == (entry["mode"] == "100755")
+        )
+    return False
 
 
 def file_metadata(path, include_hash=True):
@@ -203,15 +182,18 @@ def file_metadata(path, include_hash=True):
         record = {"type": "file", "mode": mode}
         if include_hash:
             digest = hashlib.sha256()
+            git_digest = hashlib.sha1(f"blob {info.st_size}\0".encode("ascii"))
             try:
                 with open(path, "rb") as handle:
                     for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                         digest.update(chunk)
+                        git_digest.update(chunk)
             except (FileNotFoundError, NotADirectoryError):
                 return {"type": "missing", "mode": None}
             except OSError as exc:
                 raise GuardError(f"could not read {path}: {exc}") from exc
             record["sha256"] = digest.hexdigest()
+            record["git_sha1"] = git_digest.hexdigest()
         return record
     if stat.S_ISDIR(info.st_mode):
         return {"type": "directory", "mode": mode}
@@ -241,6 +223,19 @@ def is_excluded(path, excluded):
     return excluded is not None and (path == excluded or path.startswith(f"{excluded}/"))
 
 
+def ignored_paths(repo, paths):
+    paths = sorted(set(paths))
+    if not paths:
+        return set()
+    input_bytes = b"".join(os.fsencode(path) + b"\0" for path in paths)
+    result = run_git(repo, ["check-ignore", "-z", "--stdin"], check=False, input_bytes=input_bytes)
+    if result.returncode == 1:
+        return set()
+    if result.returncode:
+        raise GuardError(result.stderr.decode("utf-8", "replace").strip() or "git check-ignore failed")
+    return set(zsplit(result.stdout))
+
+
 def capture_untracked_tree(repo, name, records, excluded):
     root_name = name.rstrip("/")
     if is_excluded(root_name, excluded):
@@ -256,6 +251,7 @@ def capture_untracked_tree(repo, name, records, excluded):
     def walk_error(error):
         raise GuardError(f"could not inspect {error.filename}: {error}") from error
 
+    candidates = []
     for current, dirnames, filenames in os.walk(root, topdown=True, onerror=walk_error, followlinks=False):
         dirnames.sort()
         filenames.sort()
@@ -266,12 +262,16 @@ def capture_untracked_tree(repo, name, records, excluded):
             dirnames.remove(filename)
             relative = path.relative_to(repo).as_posix()
             if not is_excluded(relative, excluded):
-                records[relative] = file_metadata(path)
+                candidates.append((relative, path))
         for filename in filenames:
             path = Path(current) / filename
             relative = path.relative_to(repo).as_posix()
             if not is_excluded(relative, excluded):
-                records[relative] = file_metadata(path)
+                candidates.append((relative, path))
+    ignored = ignored_paths(repo, [relative for relative, _ in candidates])
+    for relative, path in candidates:
+        if relative not in ignored:
+            records[relative] = file_metadata(path)
 
 
 def untracked_metadata(repo, names, exclude=None):
@@ -293,7 +293,7 @@ def capture_state(repo, exclude=None):
         "repo": str(repo),
         "head": head,
         "index_entries": index,
-        "tracked_files": tracked_metadata(repo, index.keys(), include_hash=False),
+        "tracked_files": tracked_metadata(repo, index.keys()),
         "worktree_tracked": tracked_metadata(repo, differing, statuses),
         "untracked": untracked_metadata(repo, untracked_names, exclude),
     }

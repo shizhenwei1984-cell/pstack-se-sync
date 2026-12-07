@@ -159,6 +159,15 @@ test('adapter enforces explicit human authorization before se orchestration', ()
   )
 })
 
+test('poteto-agent file-indirection prompts put worker.md on line one', () => {
+  const adapter = readFileSync(join(ROOT, 'adapter', 'se.md'), 'utf8')
+  const prompt = "$'Read <pstack>/skills/poteto-mode/worker.md before anything else.\\nRead /absolute/path/to/<task-dir>/brief-<role>.md next and follow it.'"
+  assert.ok(
+    adapter.split(prompt).length - 1 >= 2,
+    'layout and team short prompts must both start with worker.md and point at the role brief on line two',
+  )
+})
+
 test('generated skill rewrites carry the same orchestration authorization gate', () => {
   const rewrites = JSON.parse(readFileSync(join(ROOT, 'adapter', 'rewrites.json'), 'utf8'))
   const how = rewrites.filter((entry) => entry.file === 'skills/how/SKILL.md')

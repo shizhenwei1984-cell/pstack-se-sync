@@ -467,7 +467,7 @@ export function uninstall({ home = homedir(), tree = TREE, dryRun = false, prefi
   ))
   const requestedStubExists = installedStubs.some(({ inspection }) => inspection.prefix === requestedPrefix)
   const otherStubExists = installedStubs.some(({ inspection }) => inspection.prefix !== requestedPrefix)
-  const prefixMismatch = !requestedStubExists && otherStubExists
+  const prefixMismatch = !requestedStubExists && (otherStubExists || (activePrefix !== null && activePrefix !== requestedPrefix))
   const agents = []
   const target = pstackHome(home)
   const mutate = !dryRun && !prefixMismatch

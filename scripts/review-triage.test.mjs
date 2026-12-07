@@ -67,6 +67,9 @@ test('poteto-mode, review-bearing playbooks, interrogate, and enhancements point
 
   const interrogate = readFileSync(join(ROOT, 'tree', 'skills', 'interrogate', 'SKILL.md'), 'utf8')
   assert.ok(interrogate.includes('../poteto-mode/references/review-finding-triage.md'))
+  assert.ok(interrogate.includes('affected HEAD file and line'), 'interrogate brief must require affected HEAD file/line')
+  assert.ok(interrogate.includes('S1/S2'), 'interrogate brief must require explicit S1/S2 security/data-loss statement')
+  assert.ok(interrogate.includes('exact public trigger preconditions'), 'interrogate brief must require exact public trigger preconditions')
 
   const enhancements = readFileSync(join(ROOT, 'adapter', 'enhancements.md'), 'utf8')
   assert.ok(enhancements.includes('review-finding-triage.md'))

@@ -944,3 +944,27 @@ test('doctor reports missing stubs in an installed agent', t => {
   assert.equal(doctor.status, 1, output)
   assert.match(output, /missing|incomplete/i)
 })
+
+test('wrong-prefix uninstall preserves a recorded zero-stub install', t => {
+  const root = mkdtempSync(join(tmpdir(), 'pstack-se-zero-stub-mismatch-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'home')
+  mkdirSync(home, { recursive: true })
+
+  install({ home, prefix: 'se-' })
+  const current = status({ home })
+  assert.equal(current.activePrefix, 'se-')
+  assert.deepEqual(current.prefixes, [])
+
+  const mismatch = uninstall({ home, prefix: 'alt-' })
+  assert.equal(mismatch.prefixMismatch, true)
+  assert.equal(mismatch.keptBundle, true)
+  assert.equal(existsSync(join(home, '.pstack-se-sync', 'INSTALL.json')), true)
+  assert.equal(existsSync(join(home, '.pstack-se-sync', 'VERSION')), true)
+  assert.match(summarize(mismatch), /active prefix is "se-"; uninstall with --prefix se-/)
+
+  const matching = uninstall({ home, prefix: 'se-' })
+  assert.equal(matching.prefixMismatch, false)
+  assert.equal(matching.keptBundle, false)
+  assert.equal(existsSync(join(home, '.pstack-se-sync', 'INSTALL.json')), false)
+})

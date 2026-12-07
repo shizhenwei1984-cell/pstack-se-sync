@@ -29,5 +29,5 @@ Skip arena Phases C, D, and E. Adversaries find different failures, so the verdi
 ## Output
 
 - **Intent**: the restatement.
-- **Findings**: for each verified finding, the command, its output, how it breaks the intent, and the adversaries that found it. Say "no verified findings" when none survive.
+- **Findings**: for each verified finding, the command, its output, how it breaks the intent, the adversaries that found it, and its `S1`–`S4` or `E1`–`E4` code and trigger preconditions per [review-finding-triage.md](../poteto-mode/references/review-finding-triage.md) so the caller can triage mechanically without blindly fixing every finding. Say "no verified findings" when none survive.
 - **Dropped**: for each adversary, the count of dropped findings and why.

@@ -95,7 +95,7 @@ jobs:
         if: steps.revisions.outputs.release == 'true'
         run: |
           set -euo pipefail
-          node --test scripts/policy.test.mjs scripts/refresh.test.mjs
+          node --test scripts/policy.test.mjs scripts/refresh.test.mjs scripts/review-triage.test.mjs
           python3 -m unittest tests/test_readonly_guard.py tests/test_design_preflight.py tests/test_pre_pr_gate.py -v
 
           test_home=$(mktemp -d)

@@ -1,38 +1,60 @@
-# pstack for Orca (Upstream Sync)
-Community build of Lauren Tan's [pstack](https://github.com/cursor/plugins/tree/main/pstack), based on [Tauri-EPO's Orca port](https://github.com/Tauri-EPO/pstack-orca). It installs pstack for Claude Code, Codex, Antigravity, Cursor, and Grok. Code, review, and judging can run as Orca workers. See [NOTICE.md](NOTICE.md) for attribution and [tree/VERSION](tree/VERSION) for the exact upstream revisions.
+# pstack for super.engineering (Upstream Sync)
+
+Community build of Lauren Tan's [pstack](https://github.com/cursor/plugins/tree/main/pstack), adapted from the Orca port lineage for [super.engineering](https://super.engineering). It installs pstack skill stubs for Claude Code, Codex, Antigravity, Cursor, Grok, OpenCode, and Pi, with a super.engineering adapter for explicit cross-provider orchestration. See [NOTICE.md](NOTICE.md) for attribution and [tree/VERSION](tree/VERSION) for the exact upstream revisions.
+
+The bundle is zero-npm-dependency: the installer uses Node's standard library, and its Python helpers use Python's standard library.
 
 ## Install
 
-Install **pstack for Orca (Upstream Sync)** from Orca's community directory, or run:
+Requires Node 20 or newer. From a checkout or package installation, run:
 
-```powershell
-orca plugin install yohaneowo/pstack-orca-sync
+```sh
+node scripts/place.mjs install
+# or, when the package bin is on PATH:
+pstack-se install
 ```
 
-The installer runs as a trusted worker, so Orca shows an access review. Once approved, run **pstack Sync: Install or update skills for my agents** from the command palette. Once enabled, Orca plugin updates also refresh a previously installed bundle automatically. The status bar shows the installed pstack version. In a new agent session, explicitly invoke `setup-pstack` to configure models, then `poteto-mode` for a task.
+The installer stores the full bundle in `~/.pstack-se-sync` and adds one small stub per skill to the skill directories of agents already set up on the machine. It preserves existing skill folders created by another installer or by you. A folder owned by the Orca installer (`.pstack-orca-sync.json`) is never overwritten; use a prefixed installation when you want both families side by side:
 
-The installer stores this build in `~/.pstack-orca-sync` and adds entries to the skill directories of agents already set up on the machine. It preserves existing skill folders created by another installer or by you. To switch from the Tauri-EPO port, run its **pstack: Remove skills from my agents** command first. This build's remove command only removes entries it created.
+```sh
+pstack-se install --prefix se-
+pstack-se status
+pstack-se uninstall --prefix se-
+```
 
-On Windows, Install also checks WSL distributions for agent folders in the default Linux user's home. Each matching distribution gets its own bundle and Linux paths in its skill entries. Status and Remove include recorded WSL installations. Automatic updates refresh only running distributions. Start a stopped distribution and run Install to update it immediately. Docker Desktop distributions are skipped. An explicit CLI `--home` limits placement to that folder.
+With `--prefix se-`, installed folders and skill names look like `se-poteto-mode`, while each stub marker still names the canonical source skill (`poteto-mode`) for doctor checks.
+
+Check an install without writing anything:
+
+```sh
+node scripts/doctor.mjs --home "$HOME"
+```
+
+`doctor` exits 0 when every stub is present and current, 1 for broken or stale stubs, and 2 for bad arguments. It reports unprefixed Orca-owned stubs only as an informational hint.
+
+On Windows, install also checks WSL distributions for agent folders in the default Linux user's home. Each matching distribution gets its own bundle and Linux paths in its skill entries. Status and uninstall include recorded WSL installations. Automatic refresh logic updates only running distributions. Docker Desktop distributions are skipped. An explicit CLI `--home` limits placement to that folder.
+
+## super.engineering adapter
+
+The [super.engineering adapter](adapter/se.md) maps Cursor-specific names to documented `se` commands. It keeps ordinary single-agent work on native subagents, uses `se layout` or `se team` only when the human explicitly asks for pstack orchestration or cross-provider/model work, forbids delegated workers from spawning more orchestration, and maps parallel-write isolation to external sandbox copies rather than app-managed worktrees.
+
+The adapter also defines the dual-layer read-only guard. Coordinators snapshot a repository with `readonly_guard.py` before dispatch; read-only workers self-check before reporting; coordinators independently recheck afterward. The helper is Python 3.10+ stdlib-only and is copied into `tree/skills/poteto-mode/scripts/readonly_guard.py` with executable mode.
 
 ## Upstream releases
 
-[GitHub Actions](https://github.com/yohaneowo/pstack-orca-sync/actions/workflows/sync-upstream.yml) checks Cursor's pstack source every hour. When its commit changes, the workflow rebuilds the bundled skills, checks the generated tree and Orca manifest, and tests the installer in an isolated home directory. Passing updates increment this plugin's patch version and push a new tag. A failed check leaves the published tag intact. You can run the same check manually from the Actions tab.
+GitHub Actions checks Cursor's pstack source every hour. When its commit changes, the workflow rebuilds the bundled skills, checks the generated tree, runs Node and Python tests, and tests the installer in isolated home directories with both default and `--prefix se-` placement. Passing updates increment this package's patch version and push a new tag. A failed check leaves the published tag intact. You can run the same check manually from the Actions tab.
 
-This plugin's version tracks its releases. The pstack version itself lives in [tree/VERSION](tree/VERSION). The five Matt Pocock skills stay at the recorded revision until changed intentionally. GitHub scheduling and the Orca directory can add a delay before an update is available.
-
-## Compatibility
-
-The [Orca adapter](adapter/orca.md) maps Cursor-specific names to Orca operations. Orca workers can span multiple turns, and some Cursor-only steps may be skipped. Release checks verify the bundle and installation. Actual workflows also depend on the agent, available models, and project.
+This package's version tracks its releases. The pstack version itself lives in [tree/VERSION](tree/VERSION). The five Matt Pocock skills stay at the recorded revision until changed intentionally.
 
 ## Rebuild locally
 
 Use checkouts of `cursor/plugins` and `mattpocock/skills` at the commits you want to package.
 
-```powershell
+```sh
 node scripts/build-tree.mjs ../cursor-plugins ../mattpocock-skills
 node scripts/build-tree.mjs ../cursor-plugins ../mattpocock-skills --check
-orca plugin validate . --json
+node --test scripts/policy.test.mjs scripts/refresh.test.mjs
+python3 -m unittest tests/test_readonly_guard.py tests/test_design_preflight.py tests/test_pre_pr_gate.py -v
 ```
 
 See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md) for licensing and upstream authorship.

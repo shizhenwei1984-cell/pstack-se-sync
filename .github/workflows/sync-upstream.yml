@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository == 'yohaneowo/pstack-orca-sync' && github.ref == 'refs/heads/main'
+    if: github.repository == 'shizhenwei1984-cell/pstack-se-sync' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -34,13 +34,13 @@ jobs:
           current=$(awk '$1 == "cursor/plugins" { print $2 }' tree/VERSION)
           latest=$(gh api 'repos/cursor/plugins/commits?sha=main&path=pstack&per_page=1' --jq '.[0].sha')
           matt=$(awk '$1 == "mattpocock/skills" { print $2 }' tree/VERSION)
-          version=$(node -p "require('./orca-plugin.json').version")
+          version=$(node -p "require('./package.json').version")
           for revision in "$current" "$latest" "$matt"; do
             [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
           done
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if [[ "$current" == "$latest" ]] && git show-ref --verify --quiet "refs/tags/v$version"; then
-            echo "pstack is already current at $current (plugin v$version)."
+            echo "pstack is already current at $current (package v$version)."
             exit 0
           fi
           echo "release=true" >> "$GITHUB_OUTPUT"
@@ -76,11 +76,11 @@ jobs:
         if: steps.revisions.outputs.release == 'true'
         run: |
           set -euo pipefail
-          version=$(node -p "require('./orca-plugin.json').version")
+          version=$(node -p "require('./package.json').version")
           if git show-ref --verify --quiet "refs/tags/v$version"; then
             version=$(node --input-type=module <<'JS'
           import { readFileSync, writeFileSync } from 'node:fs';
-          const path = 'orca-plugin.json';
+          const path = 'package.json';
           const manifest = JSON.parse(readFileSync(path, 'utf8'));
           const [major, minor, patch] = manifest.version.split('.').map(Number);
           manifest.version = [major, minor, patch + 1].join('.');
@@ -91,29 +91,41 @@ jobs:
           fi
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
-      - name: Validate the Orca plugin and test installation
+      - name: Test the bundle and installation
         if: steps.revisions.outputs.release == 'true'
-        env:
-          ORCA_VERSION: '1.4.272'
-          ORCA_ARCHIVE_SHA256: '7d6186b5ece0bf7cd3466e967f7f0b59ac54ccde5060d157b66218a468daf7df'
         run: |
           set -euo pipefail
-          archive="$RUNNER_TEMP/orca-server.tar.gz"
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://github.com/stablyai/orca/releases/download/v$ORCA_VERSION/orca-server-linux-x64.tar.gz" \
-            --output "$archive"
-          echo "$ORCA_ARCHIVE_SHA256  $archive" | sha256sum --check
-          dist="orca-server-$ORCA_VERSION-linux-x64"
-          tar -xzf "$archive" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/$dist/bin/orca-ide" plugin validate . --json
-          node --test scripts/refresh.test.mjs
+          node --test scripts/policy.test.mjs scripts/refresh.test.mjs
+          python3 -m unittest tests/test_readonly_guard.py tests/test_design_preflight.py tests/test_pre_pr_gate.py -v
+
           test_home=$(mktemp -d)
-          mkdir -p "$test_home/.claude" "$test_home/.codex"
+          mkdir -p "$test_home/.claude/skills/poteto-mode" "$test_home/.codex" "$test_home/.config/opencode" "$test_home/.pi"
+          printf 'foreign orca stub\n' > "$test_home/.claude/skills/poteto-mode/SKILL.md"
+          printf '{"version":"foreign"}\n' > "$test_home/.claude/skills/poteto-mode/.pstack-orca-sync.json"
           node scripts/place.mjs install --home "$test_home"
           node scripts/doctor.mjs --home "$test_home"
-          test -s "$test_home/.claude/skills/poteto-mode/SKILL.md"
-          test -s "$test_home/.agents/skills/poteto-mode/SKILL.md"
-          cmp tree/VERSION "$test_home/.pstack-orca-sync/VERSION"
+          test -s "$test_home/.claude/skills/tdd/SKILL.md"
+          test -s "$test_home/.agents/skills/tdd/SKILL.md"
+          test -s "$test_home/.config/opencode/skills/tdd/SKILL.md"
+          test -s "$test_home/.pi/agent/skills/tdd/SKILL.md"
+          cmp tree/VERSION "$test_home/.pstack-se-sync/VERSION"
+          cmp "$test_home/.claude/skills/poteto-mode/SKILL.md" <(printf 'foreign orca stub\n')
+          node scripts/place.mjs uninstall --home "$test_home"
+          rm -rf "$test_home"
+
+          prefix_home=$(mktemp -d)
+          mkdir -p "$prefix_home/.claude/skills/poteto-mode" "$prefix_home/.codex"
+          printf 'foreign orca stub\n' > "$prefix_home/.claude/skills/poteto-mode/SKILL.md"
+          printf '{"version":"foreign"}\n' > "$prefix_home/.claude/skills/poteto-mode/.pstack-orca-sync.json"
+          node scripts/place.mjs install --home "$prefix_home" --prefix se-
+          node scripts/doctor.mjs --home "$prefix_home"
+          test -s "$prefix_home/.claude/skills/se-poteto-mode/SKILL.md"
+          grep -q '^name: se-poteto-mode$' "$prefix_home/.claude/skills/se-poteto-mode/SKILL.md"
+          grep -q '"skill":"poteto-mode"' "$prefix_home/.claude/skills/se-poteto-mode/.pstack-se-sync.json"
+          node scripts/place.mjs uninstall --home "$prefix_home" --prefix se-
+          test ! -e "$prefix_home/.claude/skills/se-poteto-mode/SKILL.md"
+          cmp "$prefix_home/.claude/skills/poteto-mode/SKILL.md" <(printf 'foreign orca stub\n')
+          rm -rf "$prefix_home"
 
       - name: Publish the validated tag
         if: steps.revisions.outputs.release == 'true'
@@ -121,7 +133,7 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          git add -- tree orca-plugin.json
+          git add -- tree package.json
           if ! git diff --cached --quiet; then
             upstream=$(head -n 1 tree/VERSION)
             git -c user.name='github-actions[bot]' \

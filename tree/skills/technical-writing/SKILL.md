@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Technical writing
 
-In Orca, read [the Orca adapter](../../docs/harness/orca.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Orca.
+In super.engineering, read [the super.engineering adapter](../../docs/harness/se.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to super.engineering operations in docs/harness/se.md.
 
 Write so a tired engineer understands on the first read.
 

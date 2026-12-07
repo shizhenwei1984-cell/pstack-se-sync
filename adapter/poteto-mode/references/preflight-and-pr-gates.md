@@ -39,6 +39,12 @@ Use any non-empty subset of these manifest entries. Paths in a manifest are rela
 - `route-scope.json` classifies exact pattern strings. Example `{"included":["*","/api/v2/*"],"excluded":[{"pattern":"/assets/*","reason":"Static assets bypass the API"}]}`.
 - `caller-disposition.json` matches exact file names or directory prefixes by path segment. Each matched file needs a status of `allowlisted`, `private_only` or `out_of_scope` and a non-empty reason. Example `{"dispositions":[{"match":"service/src/client.py","status":"allowlisted","reason":"Uses the approved service identity"}]}`.
 
+## Read-only guard
+
+Run `readonly_guard.py snapshot --repo <path> --out <baseline.json>` before dispatching a delegated read-only worker. The helper needs Python 3.10 or newer, uses only the standard library and Git, and never mutates the repository. Keep the baseline in a coordinator-owned task directory outside the repository when possible.
+
+The worker runs `readonly_guard.py check --repo <path> --baseline <baseline.json>` before reporting. It must not run `git checkout`, `git reset`, or `git clean` to mask edits. If the check exits 1, the worker reports `failed` with the violation list. The coordinator independently runs the same `check` command after the worker returns and rejects the report if unauthorized writes remain. Exit 0 prints `{"ok":true,"violations":[]}` when the repository still matches the baseline, including any dirt that was present before dispatch; exit 2 is a usage, repository, or baseline input error.
+
 ## Pre-PR gate
 
 Run `pre_pr_gate.py check --repo . --base origin/main --json` before `gh pr create`. Use the intended PR base. Supply the project formatter and schema checks as applicable through `--format-check-cmd` and `--schema-check-cmd`. These execute trusted shell commands in `--repo` and report the exit code and output. The command checks committed changes from the merge base and staged changes relative to HEAD. New or changed symlinks require exact repo-relative paths in `--allow-symlinks`. Added `nullable: true` or `| null` in YAML, JSON, and TypeScript files requires `--contract-evidence` pointing to a non-empty file.

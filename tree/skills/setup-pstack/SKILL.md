@@ -5,7 +5,7 @@ description: Configure which models pstack uses per role and at what reasoning b
 
 # Setup pstack
 
-In Orca, read [the Orca adapter](../../docs/harness/orca.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Orca.
+In super.engineering, read [the super.engineering adapter](../../docs/harness/se.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to super.engineering operations in docs/harness/se.md.
 
 Write `~/.cursor/rules/pstack-models.mdc`, an always-applied rule that sets pstack's model per role.
 
@@ -17,7 +17,7 @@ Enumerate the model slugs you can pass to a `Task` subagent in this session. Tha
 
 ### 2. Load current state
 
-The default role-to-model mapping is the rule shape shown in step 5 below. If `~/.cursor/rules/pstack-models.mdc` already exists, read it and treat its `# budget` line and its role values as the current choices. Otherwise start from those defaults. A line whose role is not in step 5 or the Orca custom role set (`delegate-external-docs`, `explore`, `generalPurpose`, `judgment`, `prose`, `verification`, `e2e`, `comment-review`)—such as `hardest tasks`, `architect runners`, `reflect tooling`, or `why investigators`—is from a retired role; drop it. Preserve those Orca custom roles, keep `judgment` and `prose` split when present, and keep `comment-review` fixed unless the user asks to change it.
+The default role-to-model mapping is the rule shape shown in step 5 below. If `~/.cursor/rules/pstack-models.mdc` already exists, read it and treat its `# budget` line and its role values as the current choices. Otherwise start from those defaults. A line whose role is not in step 5 or the super.engineering custom role set (`delegate-external-docs`, `explore`, `generalPurpose`, `judgment`, `prose`, `verification`, `e2e`, `comment-review`)—such as `hardest tasks`, `architect runners`, `reflect tooling`, or `why investigators`—is from a retired role; drop it. Preserve those super.engineering custom roles, keep `judgment` and `prose` split when present, and keep `comment-review` fixed unless the user asks to change it.
 
 Older defaults put another Gemini model, then `gemini-4-neon-high`, in the panel seat. So in any rule, a `gemini-4-neon-high` entry, or a `gemini-4-*` entry other than `gemini-4-neon-*`, in a panel role (`arena runners`, `arena cross-judge pool`, `interrogate reviewers`) is an old default. Each one becomes `gemini-4-neon-xhigh`. A Gemini 4 Neon entry at any other level is the user's choice and stays. Tell the user which entries you replaced.
 

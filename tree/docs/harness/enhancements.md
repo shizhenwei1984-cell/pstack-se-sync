@@ -1,6 +1,6 @@
 # Engineering enhancements
 
-Upstream `skills/` and `agents/` stay immutable. This overlay layers local engineering, TDD, verification, safety, evidence, and external-communication rules on top of [the Orca adapter](orca.md) without weakening any upstream gate.
+Upstream `skills/` and `agents/` stay immutable. This overlay layers local engineering, TDD, verification, safety, evidence, and external-communication rules on top of [the super.engineering adapter](se.md) without weakening any upstream gate.
 
 ## Observed-Red TDD and regression retention
 
@@ -50,7 +50,7 @@ For a behavior-preserving refactor, keep a characterization test green throughou
 
 ## Pull requests, recipient review, and CI handoff
 
-- **External technical docs and decision reports.** Follow [External documentation](orca.md#external-documentation) and apply [Recipient review](#recipient-review) from the first draft. When a document presents current decision state, update superseded paragraphs in place while preserving confirmed facts, responsibilities, and acceptance boundaries; keep internal debate and round logs in the internal trail unless history or a named author is explicitly requested.
+- **External technical docs and decision reports.** Follow [External documentation](se.md#external-documentation) and apply [Recipient review](#recipient-review) from the first draft. When a document presents current decision state, update superseded paragraphs in place while preserving confirmed facts, responsibilities, and acceptance boundaries; keep internal debate and round logs in the internal trail unless history or a named author is explicitly requested.
 - **Gate before PR creation.** Run `pre_pr_gate.py check` before `gh pr create`. For multi-repo, security, access-control, or API contract changes, require a HEAD-bound independent review receipt with the premise, lifecycle, and adjacent-route probes. Review symlink paths flagged by the gate. Pass applicable formatter and schema commands and supply contract evidence when the diff adds nullable API or schema types.
 
 ### Recipient review
@@ -80,4 +80,4 @@ Use these Python 3.10+ stdlib helpers under `<pstack>/skills/poteto-mode/scripts
 - **[task-evidence.md](../../skills/poteto-mode/references/task-evidence.md)** (`task_evidence.py`, backed by `evidence_fs.py`): preserve raw outputs, command/exit, environment, and harness substitutions before worktree cleanup (`preserve`), inspect integrity/readiness/reuse (`check`), render paired `summary.md` and `cases.md` from one pinned snapshot (`render`), and verify public outgoing link bytes (`publication`).
 - **[validation-evidence.md](../../skills/poteto-mode/references/validation-evidence.md)** (`validation-evidence.py`): bounded `literal-files-v1` fixture-route prep (`fixture-plan`, `fixture`), candidate source/process `preflight`, and sealed `summary`.
 - **`guarded_document.py`** (invoked standalone via `propose` / `promote` / `recover`, or via `task_evidence.py render --document-state ...`): retain proposals and byte diffs for reviewed documents without overwriting edited text in place; require hash-bound `replace` or manual `merge` under `--single-writer`.
-- **[Preflight and PR gates](../../skills/poteto-mode/references/preflight-and-pr-gates.md)** (`design_preflight.py`, `pre_pr_gate.py`) cover design boundaries before planning and review and diff hygiene before opening a PR. Keep the preflight report and HEAD-bound receipt with the task evidence.
+- **[Preflight and PR gates](../../skills/poteto-mode/references/preflight-and-pr-gates.md)** (`design_preflight.py`, `pre_pr_gate.py`, `readonly_guard.py`) cover design boundaries before planning and review, diff hygiene before opening a PR, and dual-layer detection of unauthorized writes by delegated read-only workers. Keep the preflight report, HEAD-bound receipt, and read-only baseline/check output with the task evidence.

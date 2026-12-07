@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds tree/ from a cursor/plugins checkout plus adapter/orca.md.
+// Builds tree/ from a cursor/plugins checkout plus adapter/se.md.
 // Adapted from scripts/generate-pstack-harness-trees.mjs in cursor/plugins (MIT, Lauren Tan).
 // Usage: node scripts/build-tree.mjs <cursor-plugins-checkout> <mattpocock-skills-checkout> [--check]
 
@@ -29,8 +29,8 @@ if (!SOURCE || !existsSync(join(SOURCE, "pstack", "skills")) || !hasTeamKit || !
 const PSTACK = join(SOURCE, "pstack");
 const SKILLS = join(PSTACK, "skills");
 const OUT = join(ROOT, "tree");
-const ADAPTER = "docs/harness/orca.md";
-const ADAPTER_SOURCE = join(ROOT, "adapter", "orca.md");
+const ADAPTER = "docs/harness/se.md";
+const ADAPTER_SOURCE = join(ROOT, "adapter", "se.md");
 const ENHANCEMENTS = "docs/harness/enhancements.md";
 const ENHANCEMENTS_SOURCE = join(ROOT, "adapter", "enhancements.md");
 const POTETO_OVERLAY_DIR = join(ROOT, "adapter", "poteto-mode");
@@ -115,7 +115,7 @@ for (const [skill, { usesCursorNames, wrap }] of classes) {
 }
 const adapter = readFileSync(ADAPTER_SOURCE, "utf8");
 for (const [key, using] of users) {
-  if (!adapter.includes(key)) problems.push(`Orca adapter has no row for ${key}, used by ${using.join(", ")}`);
+  if (!adapter.includes(key)) problems.push(`super.engineering adapter has no row for ${key}, used by ${using.join(", ")}`);
 }
 for (const problem of problems) console.log(`FAIL ${problem}`);
 if (problems.length > 0) process.exit(1);
@@ -155,8 +155,8 @@ function render() {
   }
   files.set("LICENSE", readFileSync(join(PSTACK, "LICENSE")));
   const line =
-    `In Orca, read [the Orca adapter](../../${ADAPTER}) once per session before you follow this skill. ` +
-    "It maps the Cursor names in pstack skills to Orca.";
+    `In super.engineering, read [the super.engineering adapter](../../${ADAPTER}) once per session before you follow this skill. ` +
+    "It maps the Cursor names in pstack skills to super.engineering operations in docs/harness/se.md.";
   for (const [skill, { wrap }] of classes) {
     const path = `skills/${skill}/SKILL.md`;
     const text = files.get(path).toString("utf8");

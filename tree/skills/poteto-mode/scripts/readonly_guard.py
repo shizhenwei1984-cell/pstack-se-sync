@@ -200,10 +200,68 @@ def file_metadata(path, include_hash=True):
     return {"type": "other", "mode": mode}
 
 
-def tracked_metadata(repo, paths, statuses=None, include_hash=True):
+def plain_tree_entries(root):
+    records = {}
+
+    def walk(current):
+        try:
+            with os.scandir(current) as scan:
+                children = sorted(scan, key=lambda entry: entry.name)
+        except OSError as exc:
+            raise GuardError(f"could not inspect {current}: {exc}") from exc
+        for child in children:
+            path = Path(child.path)
+            relative = path.relative_to(root).as_posix()
+            metadata = file_metadata(path)
+            records[relative] = metadata
+            if metadata["type"] == "directory":
+                walk(path)
+
+    walk(root)
+    return dict(sorted(records.items()))
+
+
+def gitlink_metadata(path, seen):
+    metadata = file_metadata(path, include_hash=False)
+    if metadata["type"] != "directory":
+        return metadata
+    try:
+        names = sorted(os.listdir(path))
+    except OSError as exc:
+        raise GuardError(f"could not inspect {path}: {exc}") from exc
+    if ".git" not in names:
+        return {"type": "gitlink_uninitialized", "mode": metadata["mode"], "entries": plain_tree_entries(path)}
+
+    record = {"type": "gitlink", "mode": metadata["mode"], "head": head_sha(path)}
+    result = run_git(path, ["rev-parse", "--show-toplevel"], check=False)
+    if result.returncode:
+        record["state_error"] = result.stderr.decode("utf-8", "replace").strip() or "git rev-parse failed"
+        return record
+    root_text = result.stdout.decode("utf-8", "surrogateescape").rstrip("\n")
+    try:
+        root = Path(root_text).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        record["state_error"] = "gitlink root is unavailable"
+        return record
+    if root != path.resolve():
+        record["state_error"] = "gitlink root mismatch"
+        return record
+    key = str(root)
+    if key in seen:
+        record["state_error"] = "recursive gitlink"
+        return record
+    record["state"] = capture_state(root, gitlink_seen=(*seen, key))
+    return record
+
+
+def tracked_metadata(repo, paths, statuses=None, include_hash=True, index=None, gitlink_seen=()):
     records = {}
     for path in sorted(paths):
-        metadata = file_metadata(repo / path, include_hash=include_hash)
+        entries = index.get(path, []) if index else []
+        if any(entry["mode"] == "160000" for entry in entries):
+            metadata = gitlink_metadata(repo / path, gitlink_seen)
+        else:
+            metadata = file_metadata(repo / path, include_hash=include_hash)
         if statuses:
             metadata["status"] = statuses[path]
         records[path] = metadata
@@ -282,7 +340,10 @@ def untracked_metadata(repo, names, exclude=None):
     return dict(sorted(records.items()))
 
 
-def capture_state(repo, exclude=None):
+def capture_state(repo, exclude=None, gitlink_seen=()):
+    key = str(repo)
+    if key not in gitlink_seen:
+        gitlink_seen = (*gitlink_seen, key)
     head = head_sha(repo)
     index = index_entries(repo)
     head_tree = head_entries(repo, head)
@@ -293,8 +354,8 @@ def capture_state(repo, exclude=None):
         "repo": str(repo),
         "head": head,
         "index_entries": index,
-        "tracked_files": tracked_metadata(repo, index.keys()),
-        "worktree_tracked": tracked_metadata(repo, differing, statuses),
+        "tracked_files": tracked_metadata(repo, index.keys(), index=index, gitlink_seen=gitlink_seen),
+        "worktree_tracked": tracked_metadata(repo, differing, statuses, index=index, gitlink_seen=gitlink_seen),
         "untracked": untracked_metadata(repo, untracked_names, exclude),
     }
 

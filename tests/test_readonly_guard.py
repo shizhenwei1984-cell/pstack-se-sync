@@ -282,6 +282,56 @@ class ReadonlyGuardTest(unittest.TestCase):
         report = self.check(1, baseline)
         self.assertTrue(any(v["path"] in {"folder", "folder/child.txt"} for v in report["violations"]))
 
+    def git_in(self, repo, *args):
+        return subprocess.check_output([
+            "git", "-C", str(repo), "-c", "user.name=Test", "-c",
+            "user.email=test@example.invalid", *args,
+        ], text=True).strip()
+
+    def add_tracked_submodule(self):
+        source = self.repo.parent / "submodule-source"
+        source.mkdir()
+        self.git_in(source, "init", "-q", "-b", "main")
+        (source / "one.txt").write_text("one\n", encoding="utf-8")
+        self.git_in(source, "add", ".")
+        self.git_in(source, "commit", "-qm", "first")
+        first = self.git_in(source, "rev-parse", "HEAD")
+        (source / "one.txt").write_text("two\n", encoding="utf-8")
+        self.git_in(source, "add", ".")
+        self.git_in(source, "commit", "-qm", "second")
+        second = self.git_in(source, "rev-parse", "HEAD")
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", str(source), "submod")
+        self.git("commit", "-qm", "add submodule")
+        return first, second
+
+    def test_tracked_submodule_unchanged_passes(self):
+        self.add_tracked_submodule()
+        baseline, data = self.snapshot()
+        self.assertIn("submod", data["tracked_files"])
+        report = self.check(0, baseline)
+        self.assertEqual(report, {"ok": True, "violations": []})
+
+    def test_detects_tracked_submodule_checkout_moving(self):
+        first, _ = self.add_tracked_submodule()
+        baseline, _ = self.snapshot()
+        self.git_in(self.repo / "submod", "checkout", "-q", first)
+        report = self.check(1, baseline)
+        self.assertTrue(any(v["path"] == "submod" for v in report["violations"]))
+
+    def test_detects_tracked_submodule_file_edit(self):
+        self.add_tracked_submodule()
+        baseline, _ = self.snapshot()
+        (self.repo / "submod" / "one.txt").write_text("dirty\n", encoding="utf-8")
+        report = self.check(1, baseline)
+        self.assertTrue(any(v["path"] == "submod" for v in report["violations"]))
+
+    def test_detects_file_created_inside_tracked_submodule(self):
+        self.add_tracked_submodule()
+        baseline, _ = self.snapshot()
+        (self.repo / "submod" / "created.txt").write_text("created\n", encoding="utf-8")
+        report = self.check(1, baseline)
+        self.assertTrue(any(v["path"] == "submod" for v in report["violations"]))
+
     def test_malformed_baseline_section_types_are_exit_2_with_json_stderr(self):
         baseline, data = self.snapshot()
         original = json.loads(json.dumps(data))

@@ -134,17 +134,19 @@ test('every build-time rewrite in adapter/rewrites.json is applied to tree/', ()
   }
 })
 
-test('adapter enforces explicit human authorization before se orchestration', () => {
+test('adapter enforces human-invoked pstack model dispatch and non-pstack opt-in boundary', () => {
   const adapter = readFileSync(join(ROOT, 'adapter', 'se.md'), 'utf8')
   const normalized = adapter.replaceAll('\\|', '|')
   for (const phrase of [
-    'explicit human request in the current conversation',
+    'explicit human invocation of a pstack skill',
+    'configured role models in the active `pstack-models.md` via `se`',
+    'unless the human explicitly asks for single-agent or native-subagent execution',
+    'absent from `pstack-models.md`, commented out, or set to `auto` / `inherit-parent`',
+    'Outside a human-invoked pstack skill',
     'not merely a provider mention',
     'ordinary review',
     'native subagent request',
-    'configured role binding',
     'enabled capability',
-    'explore, prose / delegate-external-docs, comment-review, verification, e2e, TUI fallback, and setup-pstack validation',
     'se agent send --to label:<name> --prompt <text> [--queue|--steer]',
     'se agent send --from-file <path>',
     'Read <pstack>/skills/poteto-mode/worker.md before anything else.',
@@ -168,25 +170,24 @@ test('poteto-agent file-indirection prompts put worker.md on line one', () => {
   )
 })
 
-test('generated skill rewrites carry the same orchestration authorization gate', () => {
+test('generated skill rewrites bind human-invoked pstack roles to pstack-models.md with native fallback when unconfigured', () => {
   const rewrites = JSON.parse(readFileSync(join(ROOT, 'adapter', 'rewrites.json'), 'utf8'))
   const how = rewrites.filter((entry) => entry.file === 'skills/how/SKILL.md')
   assert.ok(how.length > 0, 'missing /how rewrite')
   for (const entry of how) {
-    assert.match(entry.replace, /explicit human request|explicitly requested orchestration/, '/how rewrite delegates without the human-request gate')
-    assert.match(entry.replace, /native read-only subagent|do the search yourself/, '/how rewrite lacks the ordinary-work fallback')
+    assert.match(entry.replace, /`explore` role from the active `pstack-models\.md` via `se`/, '/how rewrite must dispatch configured explore role via se')
+    assert.match(entry.replace, /native read-only subagent|current agent/, '/how rewrite must fall back to current agent or native read-only subagent when unconfigured')
   }
 
   const poteto = rewrites.filter((entry) => entry.file === 'skills/poteto-mode/SKILL.md').map((entry) => entry.replace).join('\n')
-  assert.match(poteto, /explicit human request|explicitly requested orchestration/)
+  assert.match(poteto, /human-invoked pstack skill/i)
+  assert.match(poteto, /pstack-models\.md/)
+  assert.match(poteto, /native subagent/i)
   for (const entry of rewrites) {
-    if (/(explore|verification|e2e|comment-review|prose)/.test(entry.replace)) {
-      assert.match(
-        entry.replace,
-        /explicitly requested orchestration|explicit human request|orchestration was explicitly requested/,
-        `${entry.file} rewrite routes a role without the human-request gate`,
-      )
-    }
+    assert.ok(
+      !entry.replace.includes('Use delegated `se` roles only when the human explicitly requested orchestration'),
+      `${entry.file} rewrite still blocks human-invoked pstack skills from using configured models`,
+    )
   }
 })
 
